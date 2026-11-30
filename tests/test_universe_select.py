@@ -10,7 +10,7 @@ import unittest
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -519,6 +519,34 @@ class TestSelectAndApprove(unittest.TestCase):
             summary = us.run_quick(self.out)
             self.assertEqual(us.run_approve(Path(summary["review"]), self.db), 6)
         self.assertEqual([m[3] for m in self.members() if m[2] == "US"], [1, 2, 3, 4, 5])
+
+    def test_quick_refill_skips_unpriced_members_for_good(self):
+        def us_tickers():
+            return [m[0] for m in sorted(self.members(), key=lambda m: m[3]) if m[2] == "US"]
+
+        clock = MagicMock(wraps=us.datetime)  # each run writes a new, timestamped review file
+        ticks = iter(range(60))
+        clock.now.side_effect = lambda tz=None: us.datetime(2026, 11, 30, 12, 0, next(ticks), tzinfo=tz)
+        with patch.dict(us.COUNTRY_QUOTAS, {"US": 3}), patch.object(us, "datetime", clock):
+            us.run_approve(Path(us.run_quick(self.out)["review"]), self.db)
+            first = us_tickers()
+            conn = sqlite3.connect(self.db)
+            with conn:  # first and third got prices; the second got no data (no row)
+                conn.executemany("INSERT INTO stocks (ticker, current_price) VALUES (?, ?)",
+                                 [(first[0], 1.0), (first[2], 2.0)])
+            conn.close()
+            us.run_approve(Path(us.run_quick(self.out, refill_db=self.db)["review"]), self.db)
+            second = us_tickers()
+            self.assertNotIn(first[1], second)
+            self.assertEqual([t for t in second if t in first], [first[0], first[2]])
+            self.assertEqual(len(second), 3)
+            # A later refill must not pick the remembered ticker again, though it is no member now.
+            third = us.run_quick(self.out, refill_db=self.db)
+            picked = {r["t212_ticker"] for r in self.rows(third["review"]) if r["status"] == "SELECTED"}
+            self.assertNotIn(first[1], picked)
+        excluded = self.out / "quick_excluded.txt"
+        self.assertIn(first[1], excluded.read_text().split())
+        self.assertEqual(stat.S_IMODE(os.stat(excluded).st_mode), 0o600)
 
     def write_review(self, rows):
         path = Path(self.dir.name) / "edited.csv"
