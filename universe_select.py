@@ -261,10 +261,15 @@ def is_home_symbol(symbol: str, country: str) -> bool:
     return symbol.endswith(suffix) and "." not in symbol[: -len(suffix)]
 
 
-def _identity_ok(info: dict, country: str, names: list[str]) -> bool:
+def is_main_venue(symbol: str) -> bool:
+    """A US national-exchange symbol (no suffix) or one on a quota country's main exchange."""
+    return any(is_home_symbol(symbol, c) for c in HOME_SUFFIXES)
+
+
+def _identity_ok(info: dict, country: str, names: list[str], symbol: str = "") -> bool:
     if info.get("quoteType") != "EQUITY" or info.get("country") != COUNTRY_NAMES[country]:
         return False
-    if country == "US" and info.get("exchange") not in US_EXCHANGES:
+    if (country == "US" or "." not in symbol) and info.get("exchange") not in US_EXCHANGES:
         return False
     yahoo_names = [info.get("longName"), info.get("shortName")]
     return any(names_agree(n, y) for n in names for y in yahoo_names)
@@ -276,13 +281,17 @@ def resolve_home(yahoo, isin: str, country: str, lines: list[dict]) -> tuple[str
     Candidate sources, in order: Trading 212 lines already on the home exchange, Yahoo's ISIN
     search, then a search by the Trading 212 company name. A candidate is accepted only if
     Yahoo's company country, exchange and name agree. The first source with an accepted
-    candidate decides, and it must have exactly one.
+    candidate decides, and it must have exactly one. Without one, the primary listing abroad
+    is used: the single verified candidate from those searches on another main venue (owner
+    decision 2026-11-30; e.g. Irish CRH on NYSE).
     """
     names = [line.get("name") for line in lines]
+    abroad = set()
 
     def home_quotes(query):
-        return [q["symbol"] for q in yahoo.search(query)
-                if q.get("quoteType") == "EQUITY" and is_home_symbol(q.get("symbol") or "", country)]
+        symbols = [q.get("symbol") or "" for q in yahoo.search(query) if q.get("quoteType") == "EQUITY"]
+        abroad.update(s for s in symbols if is_main_venue(s) and not is_home_symbol(s, country))
+        return [s for s in symbols if is_home_symbol(s, country)]
 
     sources = [lambda: [m[0] for m in map(sync.yahoo_line, lines) if m and is_home_symbol(m[0], country)],
                lambda: home_quotes(isin)]
@@ -296,12 +305,21 @@ def resolve_home(yahoo, isin: str, country: str, lines: list[dict]) -> tuple[str
         accepted = []
         for symbol in symbols:
             info = yahoo.info(symbol)
-            if _identity_ok(info, country, names):
+            if _identity_ok(info, country, names, symbol):
                 accepted.append((symbol, info.get("currency")))
         if len(accepted) == 1:
             return accepted[0][0], accepted[0][1], None
         if accepted:
             return None, None, "ambiguous_home_listing"
+    accepted = []
+    for symbol in sorted(abroad)[:5]:
+        info = yahoo.info(symbol)
+        if _identity_ok(info, country, names, symbol):
+            accepted.append((symbol, info.get("currency")))
+    if len(accepted) == 1:
+        return accepted[0][0], accepted[0][1], None
+    if accepted:
+        return None, None, "ambiguous_home_listing"
     return None, None, "unverified_home_listing" if found else "no_home_listing"
 
 

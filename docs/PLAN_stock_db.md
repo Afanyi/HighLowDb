@@ -775,7 +775,7 @@ and CI/CD's production approval/rollout remain unfinished; both active plans sta
 
 ### Phase 3: Select the 1,000-stock universe
 
-**Status:** Blocked — remaining home-listing/UK OHLC findings and fresh selection verification need resolution
+**Status:** Blocked — owner decision: score stocks whose only listings are outside their ISIN country?
 **Depends on:** Phase 2
 
 #### Goal
@@ -948,6 +948,24 @@ mapping on 2026-11-26 and has now requested its Phase 2 completion/re-review. Th
 repair belongs there. Findings 2/3 above and re-verification of selection after that repair remain
 Phase 3 work; no Phase 3 finding is marked passed or waived by Phase 2's tests.
 
+#### Findings 2/3 Probe (2026-11-30)
+
+Read-only probe (local, demo T212 key, live Yahoo/ECB, temporary DB; script outside the repo)
+using the current `resolve_home` and `screen_history` on random samples:
+
+- **Finding 3 (UK `invalid_ohlc`) — resolved by existing code.** 79 GB ISINs reached screening:
+  0 `invalid_ohlc` (`screen_history` widens High/Low to cover Open/Close prints). Reasons:
+  eligible 20, illiquid 25, zero-return days 22, price too low 5, zero-volume days 4, split-like
+  jump 3.
+- **Finding 2 (home listings) — not a search gap; the rule excludes them.** 120 sampled
+  IL/SG/IE/NL ISINs: 31 resolved, 2 unverified, 77 `no_home_listing`. Of the 77, **74 had only
+  foreign listings** in both the ISIN and the name search (the name fallback already runs), 3 had
+  no results. Examples: CRH, Allegion (NYSE), DCC, Aminex (LSE), Flex, Karooooo, Primech
+  (Nasdaq), XP Power (LSE), Lifeward, PRF (Nasdaq), AerCap (NYSE), InflaRx (Nasdaq),
+  STMicroelectronics (Paris). Supply: IL 87, SG 17, IE 61, NL 125 ISINs.
+- **Owner decision needed:** these issuers' primary listing is outside the ISIN country, so the
+  "home listing = ISIN-country exchange" rule leaves IL/SG/IE/NL structurally short.
+
 ### Phase 3a: Quick placeholder universe and first release
 
 **Status:** Done — Passed Review
@@ -1076,7 +1094,7 @@ Review CSV private (0600/0700); T212 key stays in the server environment; no new
 
 ### Phase 3b: Delete stock rows outside the approved universe
 
-**Status:** Ready for Review
+**Status:** Done — Passed Review
 **Depends on:** Phase 3a
 
 #### Owner Decision (2026-11-30) — supersedes "keep all rows" (Phase 3a) and Phase 5's report-before-deletion for this deletion
@@ -1148,9 +1166,28 @@ are not a row-count change for its check.
   `no_data` tickers). App healthy; stock state `partial`, crypto `completed`; no new sync started.
 - Remaining criterion: the owner confirms the dashboard "Shown" count (expected 964) after login.
 
+#### Review Result (2026-11-30)
+
+- **Done — Passed Review.** No repository code changed; the operation was the documented
+  one-off script under `refresh.deployment_guard`, with backup, `integrity_check` and
+  transaction guards (empty members / remaining > members roll back).
+- Criteria re-verified read-only: every `stocks`/`yahoo_symbols` ticker is a member, `stocks`
+  ≤ 1,000 (964 then; 999 after Phase 3c). `universe_members` was 1,000 right after the delete
+  (Phase 3c later changed it to 999). Backup `stocks_before_phase3b_20261130T203210Z.db`:
+  integrity ok, 9,749 stocks, 218 `yahoo_symbols` (= 26 kept + 192 deleted), so it can restore
+  the previous rows. Crypto DB mtime 02:11:29 UTC, before the delete (unchanged). App healthy;
+  no automatic stock sync.
+- Dashboard: the app's own page (fetched inside the container, behind Caddy's login) shows
+  **Shown 999** now (964 at the time of 3b). Owner confirmation after login is still welcome but
+  the count is verified.
+- Security: backups 0600 in a 0700 dir inside the data volume; no secrets printed; no new
+  route or port. No credible issue.
+- Optional, non-blocking: the backups live on the same volume as the data; copy them off-host
+  if long-term retention matters. The 3c cleanup reused the `stocks_before_phase3b_` name.
+
 ### Phase 3c: Refill the placeholder universe to 1,000 priced stocks
 
-**Status:** Ready for Review
+**Status:** Done — Passed Review
 **Depends on:** Phase 3a
 
 #### Owner Decision (2026-11-30)
@@ -1215,6 +1252,24 @@ No new route; exclusion file private and contains tickers only; T212 key stays s
   Read-only: `stocks` 999, priced 999, price ≤ 0: 0, `universe_members` 999, non-member
   `stocks`/`yahoo_symbols` 0 (no deletion needed). App healthy. Reaching 1,000 needs a quota
   change (Italy exhausted), which this phase does not make.
+
+#### Review Result (2026-11-30)
+
+- **Done — Passed Review.** Code committed by the owner in `ae7f540` (`universe_select.py`:
+  `_quick_exclusions`, `refill_db`, `--refill`; one new test). It reuses `run_quick`,
+  `candidate_groups`, `write_review`; `approve`, sync mapping and quotas are unchanged. The
+  deployed `/app/universe_select.py` hash equals `ae7f540`'s (`fbecf62cd479`).
+  `tests.test_universe_select` re-run: **OK**.
+- Criteria: the test proves excluded tickers are never re-picked (including after they stop
+  being members) and priced members keep their places. Production: 999 stocks, all priced,
+  all members, `unfilled` IT 1 reported, not padded; backup before the deletion round; no
+  automatic stock sync; `quick_excluded.txt` 0600 with 39 tickers only.
+- Security: read-only DB access via URI; private temp file + `os.replace` (O_EXCL/O_NOFOLLOW);
+  no new route; no secrets printed. No credible issue.
+- Optional, non-blocking: `with sqlite3.connect(...)` does not close the connection (short CLI
+  run, harmless); a ticker excluded once stays excluded even if Yahoo gets data later
+  (intended for the placeholder; Phase 3/5 replace it); the exclusion file is saved before the
+  Trading 212 call, so a failed fetch still records the exclusions (harmless).
 
 ### Phase 4: Add independent validation
 
