@@ -32,7 +32,11 @@ value is better than a wrong value.
 ## 3. Constraints
 
 - **Owner-requested README maintenance (2026-12-09):** correct `README.md` now in
-  Phase 7 using current code and dated deployment evidence. This supersedes deferring all
+  Phase 7 using current code and dated deployment evidence. The owner's follow-up also
+  adds a conventional open-source README format rule to `AGENTS.md`, omitting license
+  discussion while preserving security/provider-use disclosures. The latest follow-up applies
+  that structure to README itself; historical production counts and phase-by-phase narration
+  stay in this plan. This supersedes deferring all
   README corrections to Phase 5. Phase 5 still owns documentation of its eventual reviewed
   selection/release and the remaining deployment/environment documents. This maintenance
   does not start blocked selection, validation, production operations or deployment work.
@@ -1700,7 +1704,9 @@ README accurately explains the implemented dashboard, local startup and remainin
 
 #### Scope
 
-`README.md` and this plan's maintenance/evidence only.
+`README.md`, the owner-requested README-format rule in `AGENTS.md`, and this plan's
+maintenance/evidence only. The latest follow-up applies the conventional open-source structure
+to README, superseding the earlier instruction-only follow-up's narrower scope.
 
 #### Do Not Change
 
@@ -1716,11 +1722,15 @@ Current app/CLI/Compose/workflow definitions and the dated Phase 3a–3c release
 2. Correct stock coverage, price semantics, manual refresh, demo setup and deployment status.
 3. Explain local placeholder proposal/review/approval and distinguish it from pending real selection.
 4. Check local links, shell examples, factual claims and the diff without starting services/jobs.
+5. Apply the README-format rule: overview, features, prerequisites, installation, configuration,
+   usage, testing and contributor/documentation links; omit licensing discussion and keep
+   internal history in supporting docs.
 
 #### Acceptance Criteria
 
 - Stocks are described as approved STOCK members only, up to 1,000 across 23 country quotas;
-  the 999-stock placeholder count is dated evidence, not a fresh production claim.
+  the placeholder is clearly unranked. The earlier requirement to repeat the dated 999-stock
+  count in README is superseded by the open-source structure request; its evidence stays here.
 - Manual stock sync, latest valid close/date, split-only extrema and seven-day staleness match code.
 - Fresh local setup explicitly chooses demo and requires member approval before stock prices load.
 - Crypto's daily schedule and configurable history backfill remain correctly documented;
@@ -1728,6 +1738,10 @@ Current app/CLI/Compose/workflow definitions and the dated Phase 3a–3c release
 - CI/CD and manual deployment descriptions agree with the workflow and the active plan;
   older deployment-document schedule text is explicitly superseded.
 - README local links resolve, shell examples parse and `git diff --check` passes.
+- `AGENTS.md` requires a conventional open-source README structure, omits license discussion
+  and preserves required security/provider-use disclosures.
+- README follows that structure, with no license section/badges/discussion, internal phase
+  narration or deployment-history timeline; required security/provider-use disclosures remain.
 
 #### Verification
 
@@ -1764,3 +1778,30 @@ retain private data/provider-use guidance and flag the recorded Yahoo terms risk
 - No app imports, provider requests, service startup, production access, deployment, commit
   or push. Runtime tests were not run because no executable code changed. Phase 7 is
   **Ready for Review**; unfinished phases retain their status and the plan remains active.
+
+#### Owner-Requested Instruction Follow-up (2026-12-09)
+
+- Added `AGENTS.md`'s README-format rule: conventional open-source sections for users and
+  contributors, practical examples, internal history kept in supporting docs, and no license
+  section, badges or discussion. Required security/provider-use disclosures remain in scope.
+- Updated this phase's scope and criterion for the explicit follow-up. Reviewed for consistency
+  with the existing plan; README and runtime files are unchanged by this follow-up.
+- Inspected the two-file diff; `git diff --check` passed. No runtime tests needed for this
+  instruction-only change. No security controls changed; phase remains **Ready for Review**.
+
+#### README Structure Follow-up (2026-12-09)
+
+- Applied the README-format rule to README itself: concise overview, features, prerequisites,
+  installation, configuration table, usage, testing, deployment, security/provider use and
+  contributing. Kept historical counts and phase-by-phase deployment evidence in this plan;
+  removed license discussion while preserving the explicit Yahoo terms risk and access controls.
+- Retained demo setup, private credentials/files, approval before stock prices load, placeholder
+  limitations, manual stock refresh, crypto schedule, storage and reviewed production changes.
+  Reused existing commands/configuration; no runtime behavior or dependency changed.
+- Checks passed: **9 standard sections**, **7 local links/anchors**, **5 shell examples** via
+  `bash -n`, **8 configuration keys** against `.env.example`, no licensing discussion or internal
+  history in README, and `git diff --check`. Inspected the actual README diff. Existing
+  `AGENTS.md` changes were preserved; this follow-up changed only README and this plan.
+- No app imports, provider calls, services, production access, commit or push. Runtime tests
+  were not run for this documentation-only restructuring. No security issue identified;
+  phase is **Ready for Review**. Later project work remains outside this follow-up.

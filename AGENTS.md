@@ -7,6 +7,16 @@ These rules apply to Claude Code, OpenCode, Codex and any other coding agent in 
 - Always use the `planning-phases` skill by default to plan, execute and review work.
 - If the skill cannot be loaded, stop and tell the user. Do not continue with a substitute process.
 
+## README format
+
+- Write `README.md` in a conventional open-source project format for new users and contributors.
+- Include a project title and concise overview, features, prerequisites, installation,
+  configuration, usage, testing, and contribution or documentation links where applicable.
+- Keep examples accurate and practical; keep internal planning and deployment-history narration
+  in the project documentation rather than the README.
+- Omit license sections, license badges and licensing discussion. Preserve required security
+  and provider-use disclosures.
+
 ## One active plan
 
 - Only one active plan may exist at a time: one `docs/PLAN_*.md` file.

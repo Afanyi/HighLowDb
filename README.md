@@ -1,165 +1,169 @@
 # Trading 212 Stock Database
 
-A private dashboard for up to **1,000 approved Trading 212 stocks across 23 developed-market
-country quotas**, plus a separate CoinGecko crypto view. Stocks refresh manually; crypto refreshes
-daily. Both views provide search, percentage-distance filters, sorting by up to three columns and
-optional grouping into percentage ranges.
+A Flask and SQLite dashboard for tracking Trading 212 stock prices and CoinGecko crypto data.
+Compare current prices with calendar-year and all-time highs and lows, filter results and refresh
+your data from the browser.
 
-## Current stock universe
+## Features
 
-The deployed list is a **placeholder selected in ISIN order, without volatility ranking**.
-The last recorded production verification on **2026-11-30** found **999 approved stocks, all
-priced**; Italy's quota had one unfilled seat after candidates without prices were excluded.
-These are historical counts, not a live status check.
+- Up to 1,000 approved Trading 212 stocks across 23 developed-market country quotas.
+- Latest valid closing price and price date, with split-adjusted highs and lows that exclude
+  dividend adjustment.
+- Manual stock refreshes and daily crypto refreshes, with persistent status and stale-data warnings.
+- Search, percentage-distance filters, sorting by up to three columns and percentage-range grouping.
+- Separate stock and crypto databases in a persistent Docker volume.
 
-The intended replacement is a reviewed list ranked by home-exchange volatility, with liquidity
-and data-quality gates. That selection remains blocked on a decision about issuers listed only
-outside their ISIN country. Independent price validation is also unfinished. See the
-[active stock plan](docs/PLAN_stock_db.md) for decisions, status and release requirements.
+The current stock universe uses deterministic, ISIN-ordered placeholders. Volatility-ranked
+selection and independent price validation are still under development. ETFs, warrants and funds
+are excluded from the stock universe.
 
-Only approved `STOCK` members in `universe_members` are refreshed. ETFs, warrants and funds are
-excluded. A fresh database has no members: **Sync Now does not fetch Trading 212 or Yahoo data
-until a list is approved**.
+## Prerequisites
 
-## Run locally
+- Docker Engine and Docker Compose.
+- A Trading 212 **demo** API key with instrument metadata access, plus its secret if applicable.
+- A CoinGecko Demo API key for crypto refreshes.
 
-Requires Docker with Compose. From the repository root:
+Full local verification also requires Linux, Bash, Python 3.11+ and Compose >= 2.24 with
+`config --no-env-resolution` support.
+
+## Installation
+
+From the checked-out repository, create your local configuration:
 
 ```sh
 cp .env.example .env
 chmod 600 .env
-# Edit .env before starting:
-# T212_API_KEY=<your demo key>
-# T212_API_SECRET=<its secret, or empty for a legacy key-only credential>
-# T212_ENVIRONMENT=demo
-# COINGECKO_API_KEY=<your CoinGecko Demo key>
+```
+
+Edit `.env` using the settings below. Set `T212_ENVIRONMENT=demo` explicitly: the example file
+currently defaults to `live`. Then build and start the app:
+
+```sh
 docker compose up -d --build
 ```
 
-Use the owner-approved **demo** Trading 212 environment. The example file still defaults to
-`live`, so change it explicitly. The app uses instrument metadata access and places no orders.
-Keep credentials private and never commit `.env`.
+Open [localhost:8000](http://localhost:8000). A fresh database has no approved stocks; follow
+[stock setup](#stock-setup) to populate it.
 
-Open [localhost:8000](http://localhost:8000). Data persists in the Compose `data` volume:
-`/data/trading212_stocks.db`, `/data/crypto.db` and the stock database's companion refresh-state file.
+## Configuration
 
-### Populate a fresh local stock database
+Keep credentials in `.env` and never commit them. The app reads Trading 212 instrument metadata
+and places no orders.
 
-Generate a placeholder proposal from Trading 212 metadata:
+| Variable | Purpose | Setup value or default |
+| --- | --- | --- |
+| `T212_API_KEY` | Trading 212 metadata access | Your demo API key |
+| `T212_API_SECRET` | Secret paired with the key | Your secret; empty for a legacy key-only credential |
+| `T212_ENVIRONMENT` | Trading 212 environment | Set explicitly to `demo` |
+| `YAHOO_REQUEST_DELAY` | Delay between stock price requests | `0.5` seconds |
+| `COINGECKO_API_KEY` | CoinGecko market data access | Your Demo API key |
+| `CRYPTO_SYNC_TIME_UTC` | Daily crypto refresh time | `02:00` UTC |
+| `CRYPTO_HISTORY_CALLS_PER_RUN` | Maximum yearly-history backfills per crypto run | `200`; `0` disables backfill |
+| `CRYPTO_VS_CURRENCY` | Crypto quote currency | `usd` |
+
+`SYNC_TIME_UTC` remains a legacy setting parsed by the app; it does not schedule stock refreshes.
+Changing `CRYPTO_VS_CURRENCY` requires a fresh crypto database because existing yearly extrema
+retain their original quote currency.
+
+## Usage
+
+### Stock setup
+
+Generate a placeholder proposal for a fresh local database:
 
 ```sh
 docker compose exec app python universe_select.py quick
 ```
 
-The command prints paths to a review CSV and a country summary under `/data/universe/`.
-Inspect both before approval, for example by copying the reported files to the Git-ignored
-local `data/` directory. Review files are private (0600 in a 0700 directory). `quick` uses
-country quotas and ISIN order; it does not fetch prices or rank volatility. Both `quick` and
-`approve` request Trading 212 metadata; if rate-limited, wait before retrying.
+The command prints paths to a review CSV and country summary under `/data/universe/`.
+Review both files before approving membership. You can copy them to the Git-ignored local
+`data/` directory for inspection; keep copied files private. Generated files use mode 0600
+in a 0700 directory.
 
-After reviewing, replace `REVIEW_TIMESTAMP` below with the timestamp from the printed review path:
+Replace `REVIEW_TIMESTAMP` with the timestamp from the printed review path:
 
 ```sh
 docker compose exec app python universe_select.py approve /data/universe/universe_review_REVIEW_TIMESTAMP.csv
 ```
 
-Approval replaces membership in that database. Then press **Sync Now** in the Stocks view to
-fetch prices. Runtime depends on provider availability, retries and symbol recovery; the recorded
-999-stock manual run on 2026-11-30 took about 16 minutes.
+Approval replaces membership in that database. Both commands request Trading 212 metadata;
+if rate-limited, wait before retrying. `quick` uses country quotas and ISIN order, without
+fetching prices or ranking volatility.
 
-These instructions bootstrap a fresh local database. Replacing the production placeholder with
-the volatility-ranked selection requires the report and owner approval in the active plan.
+Press **Sync Now** in the Stocks view to fetch prices for approved members. With no approved
+members, stock sync returns without calling Trading 212 or Yahoo. Production membership changes
+follow the reviewed release process in the [stock plan](docs/PLAN_stock_db.md).
 
-## Stock prices and refreshes
+### Stock refreshes
 
-- **Price and Date:** the latest valid close from a completed session, with its price date.
-- **Highs and lows:** split-adjusted, without dividend adjustment. Year High/Low use 1 January
-  to date, rather than a rolling 52-week window. Historical price bars are discarded after calculation.
-- **Refresh:** manual only, using **Sync Now**. `SYNC_TIME_UTC` is a legacy setting still parsed
-  by the app; it does not enable automatic stock refresh. Data is marked stale when no successful
-  sync exists or the last success is older than seven days.
-- **Failures:** previous valid values are kept and flagged; invalid legacy values are cleared.
-  Missing data stays missing. The dashboard retains refresh attempts, completion status and counts
-  across container recreation.
-- **Symbols:** identity-checked overrides and current US `shortName` metadata handle known renames.
-  Compatible saved ISIN matches are reused; conflicting US caches are discarded. ISIN recovery
-  validates the expected exchange, and the summary reports new matches as `resolved_by_isin`.
+Stock refreshes run manually. **Price** is the latest valid close from a completed session;
+**Date** identifies that session. Yearly highs and lows cover 1 January to date, rather than a
+rolling 52-week window. Historical price bars are discarded after calculation.
 
-The Type filter remains in the UI for compatibility; the approved stock universe excludes ETFs.
+Failed requests preserve previous valid values and flag affected rows; invalid legacy values
+are cleared. Data is stale when no successful sync exists or the last success is older than
+seven days. Symbol mapping uses identity-checked overrides, current US metadata and compatible
+saved ISIN matches; new ISIN recoveries appear as `resolved_by_isin` in the summary.
 
-## Crypto
+### Crypto
 
-Switch to **Crypto** at the top of the page. It lists coins returned by CoinGecko's market-data
-endpoint, with market-cap ranking, search and the same distance filters, sorting and grouping.
+Switch to **Crypto** for CoinGecko market data, sorted by market-cap rank by default.
+Refreshes run daily at `CRYPTO_SYNC_TIME_UTC`; **Sync Now** starts a manual refresh.
+Stock and crypto jobs can run independently.
 
-- Set `COINGECKO_API_KEY` to a CoinGecko Demo key.
-- Automatic refresh runs daily at `CRYPTO_SYNC_TIME_UTC` (default **02:00 UTC**).
-  **Sync Now** in Crypto starts a manual refresh. Stock and crypto jobs use separate locks and
-  price databases, so they can run independently.
-- Each run widens yearly high/low with the coin's 24-hour high/low. Up to
-  `CRYPTO_HISTORY_CALLS_PER_RUN` coins per run (default **200**, biggest first) also receive a
-  past-year history backfill. Set it to `0` to disable backfill. Request usage depends on the
-  number of market-data pages, backfills and retries; extra manual runs consume more quota.
-- `CRYPTO_VS_CURRENCY` defaults to `usd`. Changing it requires a fresh crypto database because
-  stored yearly extrema retain their original quote currency.
-- Keep CoinGecko attribution, which the crypto page includes, and follow the provider's terms.
+Each crypto run widens yearly high/low with the coin's 24-hour high/low and backfills up to
+`CRYPTO_HISTORY_CALLS_PER_RUN` yearly histories, biggest coins first. Request usage depends
+on market-data pages, backfills and retries; extra manual runs consume more quota.
+Keep the CoinGecko attribution included in the crypto view.
 
-## Security and provider use
+### Data storage
 
-Local Compose binds port 8000 to `127.0.0.1`. The app has CSRF-protected sync forms and **no
-built-in login**. Public deployment requires an authenticated HTTPS reverse proxy, a private
-upstream, `APP_PUBLIC_ORIGIN` and a stable private `APP_SECRET_KEY` of at least 32 random
-characters. Keep one Gunicorn worker with four threads so the crypto scheduler is not duplicated.
+The Compose `data` volume persists `/data/trading212_stocks.db`, `/data/crypto.db`, refresh-state
+metadata and private review files across container recreation. Keep data, exports and backups private.
 
-Keep data, exports, review files and backups private. The
-[dated source audit](docs/SOURCES.md) records Yahoo's prohibition on automated collection/database
-building without prior permission and the owner's acceptance of that risk on 2026-11-22.
-That acceptance is a recorded terms risk, not a licence to collect or redistribute Yahoo data.
+## Testing
 
-## Automated verification
-
-GitHub Actions runs **Application and deployment checks** on pushes to every branch and on
-pull requests targeting any branch. Tag pushes are excluded. Testing is independent of
-`ENABLE_AUTO_DEPLOY` and deployment secrets; a failed check fails verification.
-
-Run the same checks locally:
+Run the same verification used by GitHub Actions:
 
 ```sh
 bash tests/check_ci.sh
 ```
 
-Requires Linux, Bash, Python 3.11+ and Docker with Compose >= 2.24 supporting
-`config --no-env-resolution`. The script uses the local Unix Docker socket, downloads test
-images and builds `allstocksdatabase-app:latest`. It runs CI regressions, offline application
-unittests, deployment tests, an isolated setup/update/rollback/recovery drill, HTTPS/login/CSRF
-smoke checks and a packaged-release dry run.
+The script uses the local Unix Docker socket, downloads test images and builds the app image.
+It runs offline application unittests, CI/deployment regressions, isolated deployment and recovery
+drills, HTTPS/login/CSRF smoke checks and a packaged-release dry run.
 
 Tests use dummy credentials and disposable databases; no `.env`, SSH key or production access
-is needed. Drills remove their own temporary resources; images, build cache and the private
-release dry-run directory may remain for inspection.
+is needed. Drills clean up their temporary resources; images, build cache and private dry-run
+artifacts may remain. GitHub Actions runs verification on every branch push and pull request;
+tag pushes are excluded.
 
 ## Deployment
 
-The dashboard has already been deployed to the existing TradingSupport server. The remaining
-deployment verification is tracked in Phase 6 of the active stock plan; the initial deployment
-plan is [archived](docs/done/PLAN_deployment.md).
+See the [deployment guide](deploy/ROLLOUT.md) for setup, manual updates, recovery and guarded
+GitHub Actions deployment, and [production configuration](docs/deployment.md) for proxy settings.
+The [active stock plan](docs/PLAN_stock_db.md) supersedes older passages in these guides about
+automatic weekday stock refreshes or a pending initial rollout.
 
-GitHub Actions deploys a verified `main` push only when `ENABLE_AUTO_DEPLOY` is exactly `true`.
-The [CI/CD plan](docs/done/PLAN_ci_cd.md) records activation on 2026-11-27; the repository variable
-controls its current state. **Actions → CI/CD → Run workflow** on `main` verifies and deploys
-regardless of that switch; other branches only verify. Deployment rejects superseded commits,
-serializes updates and preserves the existing backup, migration, health and rollback gates.
-Application/provider secrets remain in the server's private `.env`.
+Automatic code deployment requires successful checks on `main` and `ENABLE_AUTO_DEPLOY=true`.
+A manual **Run workflow** on `main` verifies and deploys independently of that switch.
+Code deployment preserves the backup, migration, health and rollback gates. Stock refreshes
+remain manual and crypto refreshes remain daily.
 
-Local/manual deployment remains supported:
+## Security and provider use
 
-```sh
-bash deploy/update.sh --dry-run
-# Deploy the reviewed code to the configured server:
-bash deploy/update.sh
-```
+Local Compose binds port 8000 to `127.0.0.1`. The app has CSRF-protected sync forms and no built-in
+login. Public access requires an authenticated HTTPS reverse proxy, a private upstream,
+`APP_PUBLIC_ORIGIN` and a stable private `APP_SECRET_KEY` of at least 32 random characters.
+Keep one Gunicorn worker with four threads to avoid duplicating the crypto scheduler.
 
-See [deployment settings and recovery](deploy/ROLLOUT.md#github-actions-deployment) and
-[production configuration](docs/deployment.md). Older passages in those documents about
-automatic weekday stock sync or a future initial rollout are superseded by the active stock
-plan. Code deployment and data refresh are separate: stocks stay manual, while crypto stays daily.
+Provider restrictions and the existing owner-accepted Yahoo terms risk are recorded in the
+[source audit](docs/SOURCES.md). Yahoo prohibits automated collection and database building
+without prior permission; the recorded risk acceptance does not grant that permission.
+Keep provider data private and retain required attribution.
+
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) for repository workflow and documentation conventions. Keep changes
+focused, update relevant documentation and run the applicable checks before submitting a pull
+request. Keep credentials, databases, exports and private review files out of commits.
