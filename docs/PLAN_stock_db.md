@@ -31,6 +31,11 @@ value is better than a wrong value.
 
 ## 3. Constraints
 
+- **Owner-requested README maintenance (2026-12-09):** correct `README.md` now in
+  Phase 7 using current code and dated deployment evidence. This supersedes deferring all
+  README corrections to Phase 5. Phase 5 still owns documentation of its eventual reviewed
+  selection/release and the remaining deployment/environment documents. This maintenance
+  does not start blocked selection, validation, production operations or deployment work.
 - **Owner decision on CI/CD (2026-11-27):** `docs/done/PLAN_ci_cd.md` may coexist as the sole
   additional active plan under the `AGENTS.md` exception. **Latest owner clarification:**
   it governs automatic tests on all branches and PRs, with automatic deployment only from
@@ -73,8 +78,10 @@ value is better than a wrong value.
   records why it is unavoidable.
 - Each phase ends with passing checks, a summary and owner approval. No commit or push unless
   the owner asks.
-- Do not press or run a live stock sync before Phase 5. The current sync still uses the old
-  all-stock calculation.
+- The original ban on live stock sync before Phase 5 is superseded only for the
+  owner-approved placeholder release/syncs in Phases 3a–3c. Those phases use the corrected,
+  approved-member-only sync. Phase 5 still governs replacing that placeholder with the
+  reviewed volatility selection.
 
 ## 4. Current Understanding
 
@@ -96,8 +103,9 @@ value is better than a wrong value.
   row-count changes, so Phase 5 needs a reviewed migration.
 - `deploy/release.py` ships an explicit file list. Any new runtime module must be added to it and
   to the `Dockerfile`.
-- README, `.env.example`, `deploy/ROLLOUT.md` and `docs/deployment.md` still describe automatic or
-  all-stock behavior. This plan wins until Phase 5 updates them.
+- At this audit date README, `.env.example`, `deploy/ROLLOUT.md` and `docs/deployment.md`
+  still described automatic or all-stock behavior. This plan wins; Phase 7 corrects README
+  now, while Phase 5 retains the remaining documentation updates.
 - The server has 1 CPU, 1.9 GB RAM and about 33 GB free disk, shared with TradingSupport.
 - WallStreetOdds is US-only and its terms on automated storage are unclear. EODHD's free plan has
   no stock all-time fields. Neither is part of this plan.
@@ -195,8 +203,9 @@ Extend the existing migration pattern in `sync.init_db`. Add to `stocks`: `curre
 proposals stay in the private review file. No history table.
 
 `current_price` replaces `opening_price` in dashboard values and distance calculations. Existing
-columns remain until the Phase 5 reviewed migration. Existing non-member rows are removed from
-the live table only in Phase 5, after backup and owner approval.
+columns remain until the Phase 5 reviewed migration. The original deferral of all non-member-row
+deletion to Phase 5 is superseded for the owner-approved placeholder cleanup in Phases 3b/3c;
+Phase 5 still governs replacement with the reviewed volatility selection.
 
 Verification values: `SINGLE_SOURCE`, `CONSISTENT`, `DISAGREES`. Agreement means consistency,
 not proof.
@@ -1442,13 +1451,17 @@ no secrets or environment files are read by the check, and backups stay private 
 
 #### Goal
 
-After owner approval, the live dashboard shows the corrected 1,000-stock list.
+After owner approval, the live dashboard shows the corrected list of up to 1,000 stocks.
 
 #### Scope
 
 A rebuild on a database copy, `docs/REBUILD_REPORT.md`, a reviewed schema/data migration, owner
 review, manual release, first sync, and updates to README, `.env.example`, `deploy/ROLLOUT.md` and
 `docs/deployment.md`.
+
+Phase 7 brings README up to date ahead of this release; this phase must update it again to match
+the approved replacement selection. The placeholder release, manual syncs and cleanup in
+Phases 3a–3c are already owner-approved exceptions to this phase's original ordering.
 
 #### Do Not Change
 
@@ -1471,7 +1484,8 @@ TradingSupport, crypto data or automatic-sync status.
 
 #### Acceptance Criteria
 
-- **The owner approves the report before live data changes.**
+- **The owner approves the report before this phase changes live data.** The earlier blanket
+  prerequisite is superseded only for the placeholder operations in Phases 3a–3c.
 - The live list matches the approved list, has at most 1,000 stocks and has no stored price at or
   below 0.
 - Every row passes the ordering rule or is flagged and reported.
@@ -1674,3 +1688,79 @@ runs or pending stock evidence, the current criteria above win.
   restart policy is `unless-stopped`; the shared server was not rebooted. All five
   TradingSupport containers kept their IDs and start times. Port 8000 still has no
   host listener, and the public route still returns 401 without credentials.
+
+### Phase 7: Refresh README for the current placeholder dashboard
+
+**Status:** Ready for Review
+**Depends on:** Phase 3c
+
+#### Goal
+
+README accurately explains the implemented dashboard, local startup and remaining selection work.
+
+#### Scope
+
+`README.md` and this plan's maintenance/evidence only.
+
+#### Do Not Change
+
+Application code, credentials, data, schedules, deployment settings or other phases' status.
+
+#### Reuse First
+
+Current app/CLI/Compose/workflow definitions and the dated Phase 3a–3c release evidence.
+
+#### Steps
+
+1. Compare README with the whole active plan and current code/configuration.
+2. Correct stock coverage, price semantics, manual refresh, demo setup and deployment status.
+3. Explain local placeholder proposal/review/approval and distinguish it from pending real selection.
+4. Check local links, shell examples, factual claims and the diff without starting services/jobs.
+
+#### Acceptance Criteria
+
+- Stocks are described as approved STOCK members only, up to 1,000 across 23 country quotas;
+  the 999-stock placeholder count is dated evidence, not a fresh production claim.
+- Manual stock sync, latest valid close/date, split-only extrema and seven-day staleness match code.
+- Fresh local setup explicitly chooses demo and requires member approval before stock prices load.
+- Crypto's daily schedule and configurable history backfill remain correctly documented;
+  unfinished volatility selection/validation is clearly identified.
+- CI/CD and manual deployment descriptions agree with the workflow and the active plan;
+  older deployment-document schedule text is explicitly superseded.
+- README local links resolve, shell examples parse and `git diff --check` passes.
+
+#### Verification
+
+Read-only source comparison, local Markdown-link checks, `bash -n` on shell examples and
+`git diff --check`. No provider requests, production checks or application imports are required.
+
+#### Security Check
+
+Confirm no secret values, weakened login/CSRF guidance or new public port instructions;
+retain private data/provider-use guidance and flag the recorded Yahoo terms risk.
+
+#### Execution Evidence (2026-12-09)
+
+- Working tree was clean at start; changes are limited to README and this plan. Read the
+  whole active plan, checked dependencies (Phase 3c passed review) and reconciled older
+  blanket sync/deletion/report restrictions with the existing Phase 3a–3c owner exceptions.
+  Phase 5 retains the reviewed volatility release and future documentation updates; its goal
+  now says "up to 1,000", matching the plan's existing quota/empty-seat rules.
+- README now describes approved STOCK members, the dated 999-stock ISIN-ordered placeholder,
+  unfinished volatility selection/validation, latest close/date, split-only extrema, calendar
+  year, manual refresh and seven-day staleness. Compared these claims with `sync.py`,
+  `app.py`, `refresh.py`, `universe_select.py` and Phase 3c's production evidence.
+- Local setup explicitly corrects `.env.example`'s old live default to demo, explains the
+  empty-membership no-op and documents `quick`, review and `approve` before manual sync.
+  Crypto defaults/backfill/database behavior match `crypto_sync.py`; CI/CD and manual
+  deployment descriptions match `.github/workflows/ci-cd.yml` and the existing deploy tools.
+- Read-only Python standard-library checks passed: all **6 local Markdown links**, including
+  the deployment fragment, resolve; all **5 shell blocks** pass `bash -n`; AST/source checks
+  confirm **23 quotas totaling 1,000**, member-only sync, crypto-only scheduler, CLI names
+  and review filename. Two-file diff scope and `git diff --check` passed.
+- Security review: no secret values added/read, no runtime/security settings changed; private
+  files, localhost binding, proxy login, CSRF, stable secret and recorded Yahoo terms risk
+  remain explicit. No credible security issue found in this documentation change.
+- No app imports, provider requests, service startup, production access, deployment, commit
+  or push. Runtime tests were not run because no executable code changed. Phase 7 is
+  **Ready for Review**; unfinished phases retain their status and the plan remains active.
