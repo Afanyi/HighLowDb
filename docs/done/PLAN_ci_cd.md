@@ -914,7 +914,7 @@ No Phase 3 acceptance criterion is marked passed. The phase and plan remain unfi
 
 ### Phase 4: Manual "Run workflow" deployment button on `main`
 
-**Status:** Partial — implemented and locally verified; Remaining: owner commit/merge to `main` and one hosted **Run workflow** on `main`
+**Status:** Done — Passed Review (owner-directed completion; hosted button run owner-waived)
 **Depends on:** Phase 3
 
 #### Owner Decision (2026-11-27)
@@ -973,3 +973,18 @@ no new secret or input parameter; stale/dirty checkout checks unchanged.
 - `python3 -m unittest tests.check_deploy -q` **39 OK**; `bash tests/check_ci.sh` exit 0
   (267 app tests, 39 deploy tests, Docker drills, dry run); workflow YAML parses;
   `git diff --check` clean. Hosted criteria pending the owner's merge; nothing pushed.
+
+#### Owner-Directed Completion and Archive (2026-11-27)
+
+- Owner merged the change: `origin/main` contains `workflow_dispatch` and the new deploy
+  condition. Run [46006883460](https://github.com/Afanyi/HighLowDb/actions/runs/46006883460)
+  (`main` push, `010669d`) passed verification and deployed release `350e230d84ec1a95`
+  automatically, because `ENABLE_AUTO_DEPLOY` remains `true` (expected behavior).
+- The owner had expected a GitLab-style in-pipeline manual job. Its GitHub equivalent (a
+  required reviewer on `production`) was explained and offered; the owner chose to **keep the
+  current design** ("let it be") and archive the plan. No reviewer was configured.
+- Review: diff limited to the workflow trigger/condition, `eligible()`, tests and docs; all
+  non-event gates unchanged; no new secret or input; local verification recorded above.
+- **Owner-waived:** hosted evidence that **Run workflow** on `main` deploys with the switch off,
+  and that it only verifies on other branches. Covered by unit tests only.
+- All phases are `Done — Passed Review`; plan moved to `docs/done/PLAN_ci_cd.md`.

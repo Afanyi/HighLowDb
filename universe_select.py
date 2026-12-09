@@ -1,7 +1,7 @@
 """Manual stock-universe selection (CLI only; there is no web route).
 
     python universe_select.py select [--db PATH] [--out-dir DIR] [--resume]
-    python universe_select.py quick [--db PATH] [--out-dir DIR]
+    python universe_select.py quick [--db PATH] [--out-dir DIR] [--refill]
     python universe_select.py approve REVIEW_CSV [--db PATH]
 
 ``select`` screens every eligible Trading 212 stock on its verified home listing and writes a
@@ -261,10 +261,15 @@ def is_home_symbol(symbol: str, country: str) -> bool:
     return symbol.endswith(suffix) and "." not in symbol[: -len(suffix)]
 
 
-def _identity_ok(info: dict, country: str, names: list[str]) -> bool:
+def is_main_venue(symbol: str) -> bool:
+    """A US national-exchange symbol (no suffix) or one on a quota country's main exchange."""
+    return any(is_home_symbol(symbol, c) for c in HOME_SUFFIXES)
+
+
+def _identity_ok(info: dict, country: str, names: list[str], symbol: str = "") -> bool:
     if info.get("quoteType") != "EQUITY" or info.get("country") != COUNTRY_NAMES[country]:
         return False
-    if country == "US" and info.get("exchange") not in US_EXCHANGES:
+    if (country == "US" or "." not in symbol) and info.get("exchange") not in US_EXCHANGES:
         return False
     yahoo_names = [info.get("longName"), info.get("shortName")]
     return any(names_agree(n, y) for n in names for y in yahoo_names)
@@ -276,13 +281,17 @@ def resolve_home(yahoo, isin: str, country: str, lines: list[dict]) -> tuple[str
     Candidate sources, in order: Trading 212 lines already on the home exchange, Yahoo's ISIN
     search, then a search by the Trading 212 company name. A candidate is accepted only if
     Yahoo's company country, exchange and name agree. The first source with an accepted
-    candidate decides, and it must have exactly one.
+    candidate decides, and it must have exactly one. Without one, the primary listing abroad
+    is used: the single verified candidate from those searches on another main venue (owner
+    decision 2026-11-30; e.g. Irish CRH on NYSE).
     """
     names = [line.get("name") for line in lines]
+    abroad = set()
 
     def home_quotes(query):
-        return [q["symbol"] for q in yahoo.search(query)
-                if q.get("quoteType") == "EQUITY" and is_home_symbol(q.get("symbol") or "", country)]
+        symbols = [q.get("symbol") or "" for q in yahoo.search(query) if q.get("quoteType") == "EQUITY"]
+        abroad.update(s for s in symbols if is_main_venue(s) and not is_home_symbol(s, country))
+        return [s for s in symbols if is_home_symbol(s, country)]
 
     sources = [lambda: [m[0] for m in map(sync.yahoo_line, lines) if m and is_home_symbol(m[0], country)],
                lambda: home_quotes(isin)]
@@ -296,12 +305,21 @@ def resolve_home(yahoo, isin: str, country: str, lines: list[dict]) -> tuple[str
         accepted = []
         for symbol in symbols:
             info = yahoo.info(symbol)
-            if _identity_ok(info, country, names):
+            if _identity_ok(info, country, names, symbol):
                 accepted.append((symbol, info.get("currency")))
         if len(accepted) == 1:
             return accepted[0][0], accepted[0][1], None
         if accepted:
             return None, None, "ambiguous_home_listing"
+    accepted = []
+    for symbol in sorted(abroad)[:5]:
+        info = yahoo.info(symbol)
+        if _identity_ok(info, country, names, symbol):
+            accepted.append((symbol, info.get("currency")))
+    if len(accepted) == 1:
+        return accepted[0][0], accepted[0][1], None
+    if accepted:
+        return None, None, "ambiguous_home_listing"
     return None, None, "unverified_home_listing" if found else "no_home_listing"
 
 
@@ -534,18 +552,39 @@ def run_select(db_path: str, out_dir: Path, resume: bool = False, today: date | 
             "selected": len(selected), "review": str(review), "countries": str(countries)}
 
 
-def run_quick(out_dir: Path, instruments: list[dict] | None = None) -> dict:
+def _quick_exclusions(out_dir: Path, db_path: str) -> set[str]:
+    """Remembered tickers plus current members without a stored price; saved back privately."""
+    path = out_dir / "quick_excluded.txt"
+    excluded = set(path.read_text(encoding="utf-8").split()) if path.exists() else set()
+    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+        excluded |= {row[0] for row in conn.execute(
+            "SELECT ticker FROM universe_members WHERE ticker NOT IN "
+            "(SELECT ticker FROM stocks WHERE current_price IS NOT NULL)")}
+    temporary = path.with_name(path.name + ".next")
+    temporary.unlink(missing_ok=True)
+    with _open_private(temporary) as fh:
+        fh.write("".join(t + "\n" for t in sorted(excluded)))
+    os.replace(temporary, path)
+    return excluded
+
+
+def run_quick(out_dir: Path, instruments: list[dict] | None = None, refill_db: str | None = None) -> dict:
     """Placeholder universe from Trading 212 metadata only (no prices, not volatility-ranked).
 
     Fills each country quota in ISIN order and writes the usual review files for ``approve``.
+    With ``refill_db``, members that got no price are remembered and never picked again, so
+    priced members keep their places and the next ISINs fill the gaps.
     """
     out_dir = _private_dir(out_dir)
+    excluded = _quick_exclusions(out_dir, refill_db) if refill_db else set()
     groups, supply, _ = candidate_groups(instruments if instruments is not None else sync.fetch_instruments())
     selected, summary = [], []
     for country, quota in COUNTRY_QUOTAS.items():
-        isins = [isin for isin in groups if isin[:2] == country][:quota]
+        lines = {isin: min(groups[isin], key=lambda inst: inst["ticker"])
+                 for isin in groups if isin[:2] == country}
+        isins = [isin for isin, line in lines.items() if line["ticker"] not in excluded][:quota]
         for rank, isin in enumerate(isins, 1):
-            line = min(groups[isin], key=lambda inst: inst["ticker"])
+            line = lines[isin]
             selected.append({"isin": isin, "country": country, "rank": rank, "ticker": line["ticker"],
                              "name": line.get("name"), "volatility": 0.0, "eligible": True,
                              "reason": "quick_placeholder"})
@@ -618,6 +657,7 @@ def main(argv=None) -> int:
     quick = sub.add_parser("quick", help="write a placeholder review CSV from Trading 212 metadata only")
     quick.add_argument("--db", default=sync.DB_PATH)
     quick.add_argument("--out-dir", type=Path, help="private output directory (default: <db dir>/universe)")
+    quick.add_argument("--refill", action="store_true", help="skip members that got no price and fill their places")
     approve = sub.add_parser("approve", help="load a reviewed selection into universe_members")
     approve.add_argument("review_csv", type=Path)
     approve.add_argument("--db", default=sync.DB_PATH)
@@ -627,7 +667,8 @@ def main(argv=None) -> int:
         out_dir = args.out_dir or Path(args.db).resolve().parent / "universe"
         print(json.dumps(run_select(args.db, out_dir, resume=args.resume), indent=2))
     elif args.command == "quick":
-        print(json.dumps(run_quick(args.out_dir or Path(args.db).resolve().parent / "universe"), indent=2))
+        out_dir = args.out_dir or Path(args.db).resolve().parent / "universe"
+        print(json.dumps(run_quick(out_dir, refill_db=args.db if args.refill else None), indent=2))
     else:
         print(f"Approved {run_approve(args.review_csv, args.db)} members")
     return 0

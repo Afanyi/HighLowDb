@@ -10,7 +10,7 @@ import unittest
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -259,6 +259,28 @@ class TestHomeListing(unittest.TestCase):
         lines = [{"ticker": "ICL_US_EQ", "shortName": "ICL", "name": "ICL Group", "isin": il}]
         self.assertEqual(us.resolve_home(yahoo, il, "IL", lines), ("ICL.TA", "ILA", None))
         self.assertEqual([c for c in yahoo.calls if c[0] == "search"], [("search", il), ("search", "ICL Group")])
+
+    def test_primary_listing_abroad_when_isin_country_has_none(self):
+        ie = "IE0001827041"
+        quotes = [{"symbol": s, "quoteType": "EQUITY"} for s in ("CRH", "CRHKF", "CRH.L", "60A.F")]
+        infos = {"CRH": us_info("CRH plc", "NYQ", "Ireland"),
+                 "CRHKF": us_info("CRH plc", "PNK", "Ireland"),           # OTC: not a main venue
+                 "CRH.L": us_info("CRH plc", "LSE", "Ireland", "GBp")}
+        lines = [{"ticker": "CRH_US_EQ", "name": "CRH", "isin": ie}]
+        self.assertTrue(us.is_main_venue("CRH.L") and us.is_main_venue("CRH"))
+        self.assertFalse(us.is_main_venue("60A.F"))
+        # Two verified main venues abroad: no single primary listing.
+        yahoo = FakeYahoo(searches={ie: quotes}, infos=infos)
+        self.assertEqual(us.resolve_home(yahoo, ie, "IE", lines), (None, None, "ambiguous_home_listing"))
+        # One verified main venue: used, with its own currency. OTC and Frankfurt are ignored.
+        del infos["CRH.L"]
+        yahoo = FakeYahoo(searches={ie: quotes}, infos=infos)
+        self.assertEqual(us.resolve_home(yahoo, ie, "IE", lines), ("CRH", "USD", None))
+        self.assertNotIn(("info", "60A.F"), yahoo.calls)
+        # Abroad, the company country must still be the ISIN country.
+        infos["CRH"] = us_info("CRH plc", "NYQ")
+        self.assertEqual(us.resolve_home(FakeYahoo(searches={ie: quotes}, infos=infos), ie, "IE", lines),
+                         (None, None, "no_home_listing"))
 
     def test_renamed_us_line_uses_current_short_name(self):
         yahoo = FakeYahoo(infos={"TKO": us_info("TKO Group Holdings, Inc.", "NYQ")})
@@ -519,6 +541,34 @@ class TestSelectAndApprove(unittest.TestCase):
             summary = us.run_quick(self.out)
             self.assertEqual(us.run_approve(Path(summary["review"]), self.db), 6)
         self.assertEqual([m[3] for m in self.members() if m[2] == "US"], [1, 2, 3, 4, 5])
+
+    def test_quick_refill_skips_unpriced_members_for_good(self):
+        def us_tickers():
+            return [m[0] for m in sorted(self.members(), key=lambda m: m[3]) if m[2] == "US"]
+
+        clock = MagicMock(wraps=us.datetime)  # each run writes a new, timestamped review file
+        ticks = iter(range(60))
+        clock.now.side_effect = lambda tz=None: us.datetime(2026, 11, 30, 12, 0, next(ticks), tzinfo=tz)
+        with patch.dict(us.COUNTRY_QUOTAS, {"US": 3}), patch.object(us, "datetime", clock):
+            us.run_approve(Path(us.run_quick(self.out)["review"]), self.db)
+            first = us_tickers()
+            conn = sqlite3.connect(self.db)
+            with conn:  # first and third got prices; the second got no data (no row)
+                conn.executemany("INSERT INTO stocks (ticker, current_price) VALUES (?, ?)",
+                                 [(first[0], 1.0), (first[2], 2.0)])
+            conn.close()
+            us.run_approve(Path(us.run_quick(self.out, refill_db=self.db)["review"]), self.db)
+            second = us_tickers()
+            self.assertNotIn(first[1], second)
+            self.assertEqual([t for t in second if t in first], [first[0], first[2]])
+            self.assertEqual(len(second), 3)
+            # A later refill must not pick the remembered ticker again, though it is no member now.
+            third = us.run_quick(self.out, refill_db=self.db)
+            picked = {r["t212_ticker"] for r in self.rows(third["review"]) if r["status"] == "SELECTED"}
+            self.assertNotIn(first[1], picked)
+        excluded = self.out / "quick_excluded.txt"
+        self.assertIn(first[1], excluded.read_text().split())
+        self.assertEqual(stat.S_IMODE(os.stat(excluded).st_mode), 0o600)
 
     def write_review(self, rows):
         path = Path(self.dir.name) / "edited.csv"

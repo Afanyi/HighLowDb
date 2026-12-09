@@ -21,7 +21,7 @@ value is better than a wrong value.
 - No price-history tracking, `daily_bars` table, alerts, charts or trading signals.
 - No automatic stock sync, timer or second scheduler. The older blanket ban on automatic
   code deployment is superseded only by the owner-approved GitHub Actions CI/CD work in
-  `docs/PLAN_ci_cd.md`; local/manual deployment remains supported.
+  `docs/done/PLAN_ci_cd.md`; local/manual deployment remains supported.
 - No new service, container, database engine, job queue or provider framework.
 - No TradingView data, duplicate provider accounts, key rotation to bypass provider limits,
   proxies or IP rotation. The older blanket key-rotation exclusion is superseded only for the
@@ -31,7 +31,7 @@ value is better than a wrong value.
 
 ## 3. Constraints
 
-- **Owner decision on CI/CD (2026-11-27):** `docs/PLAN_ci_cd.md` may coexist as the sole
+- **Owner decision on CI/CD (2026-11-27):** `docs/done/PLAN_ci_cd.md` may coexist as the sole
   additional active plan under the `AGENTS.md` exception. **Latest owner clarification:**
   it governs automatic tests on all branches and PRs, with automatic deployment only from
   `main` after every required check passes, and preserves local/manual deployment. This supersedes the older
@@ -775,7 +775,7 @@ and CI/CD's production approval/rollout remain unfinished; both active plans sta
 
 ### Phase 3: Select the 1,000-stock universe
 
-**Status:** Blocked — remaining home-listing/UK OHLC findings and fresh selection verification need resolution
+**Status:** Blocked — owner decision: score stocks whose only listings are outside their ISIN country?
 **Depends on:** Phase 2
 
 #### Goal
@@ -948,9 +948,27 @@ mapping on 2026-11-26 and has now requested its Phase 2 completion/re-review. Th
 repair belongs there. Findings 2/3 above and re-verification of selection after that repair remain
 Phase 3 work; no Phase 3 finding is marked passed or waived by Phase 2's tests.
 
+#### Findings 2/3 Probe (2026-11-30)
+
+Read-only probe (local, demo T212 key, live Yahoo/ECB, temporary DB; script outside the repo)
+using the current `resolve_home` and `screen_history` on random samples:
+
+- **Finding 3 (UK `invalid_ohlc`) — resolved by existing code.** 79 GB ISINs reached screening:
+  0 `invalid_ohlc` (`screen_history` widens High/Low to cover Open/Close prints). Reasons:
+  eligible 20, illiquid 25, zero-return days 22, price too low 5, zero-volume days 4, split-like
+  jump 3.
+- **Finding 2 (home listings) — not a search gap; the rule excludes them.** 120 sampled
+  IL/SG/IE/NL ISINs: 31 resolved, 2 unverified, 77 `no_home_listing`. Of the 77, **74 had only
+  foreign listings** in both the ISIN and the name search (the name fallback already runs), 3 had
+  no results. Examples: CRH, Allegion (NYSE), DCC, Aminex (LSE), Flex, Karooooo, Primech
+  (Nasdaq), XP Power (LSE), Lifeward, PRF (Nasdaq), AerCap (NYSE), InflaRx (Nasdaq),
+  STMicroelectronics (Paris). Supply: IL 87, SG 17, IE 61, NL 125 ISINs.
+- **Owner decision needed:** these issuers' primary listing is outside the ISIN country, so the
+  "home listing = ISIN-country exchange" rule leaves IL/SG/IE/NL structurally short.
+
 ### Phase 3a: Quick placeholder universe and first release
 
-**Status:** Blocked — server Trading 212 credentials outdated (401); deploy done, `quick` + `approve` pending
+**Status:** Done — Passed Review
 **Depends on:** Phase 2, Phase 4b
 
 #### Owner Decision (2026-11-27) — supersedes earlier ordering for the first run
@@ -966,6 +984,7 @@ candidates ... keep everything in the db null at first". Decisions:
   "tooling only" decision and Phase 5's approval-before-release **for this first release
   only**; Phase 5's report/approval still governs replacing the placeholder list and deleting rows.
 - **Existing rows:** keep all ~9,695 rows; no deletion and no row-count migration.
+  *Superseded 2026-11-30 by the owner decision in Phase 3b: delete every non-member stock row.*
 - Not authorized: automatic stock sync, unreviewed migrations, weakening the data check.
 
 #### Scope
@@ -993,7 +1012,8 @@ deployment of the current code.
 - `quick` output passes `read_selected` (quotas, ISIN/country, no duplicates, no ETFs) and has
   at most 1,000 rows; unfilled quotas are reported, not padded.
 - Production runs the new release, is healthy, and `universe_members` holds the approved rows.
-- Stock prices may be blank; no automatic stock sync runs; no stock rows deleted.
+- Stock prices may be blank; no automatic stock sync runs; no stock rows deleted (by Phase 3a;
+  deletion is Phase 3b).
 
 #### Verification
 
@@ -1030,6 +1050,226 @@ Review CSV private (0600/0700); T212 key stays in the server environment; no new
 - **Blocked — server Trading 212 credentials outdated.** Owner must put the replacement demo
   key/secret into the server environment (e.g. `deploy/update.sh --env <private file>`), then
   rerun `quick` + `approve`.
+
+#### Credentials Update and Quick Run (2026-11-30)
+
+- The owner told the agent to update the server credentials directly, without CI/CD. A private
+  0600 env file (server values, with only `T212_API_KEY`/`T212_API_SECRET` replaced by the
+  working local pair) was applied via `deploy/update.sh --env`.
+- First attempts stopped before cutover (`docker` exit 125): `current.json` named image
+  `sha256:1fbb6ede…`, which Docker no longer had after rebuilds of the same release tag. With
+  owner approval: backed up `current.json` (`current.json.bak-20261130`), pointed it at the rebuilt
+  image of the same release `350e230d84ec1a95`, tagged that image `350e230d84ec1a95-prev`, and
+  recreated the app on it with the release's own `compose`/`healthy` under the refresh gate.
+  Then `update.sh --env` completed normally (backup, check, rollback-image check, health).
+- `universe_select.py quick` in production: 1,000 selected, no unfilled quotas; review
+  `/data/universe/universe_review_20261130T192619Z.csv` (0600, dir 0700); `read_selected`
+  accepts 1,000 rows. Read-only counts: `stocks` 9,695, priced 0, `universe_members` 0.
+- The agent's first `approve` attempt was blocked by its permission check. An owner-reported
+  approval left `universe_members` at 0. With explicit owner permission, the agent then ran
+  `approve` in the production container: `Approved 1000 members`. Read-only counts afterwards:
+  `universe_members` 1,000, `stocks` 9,695 (none deleted), priced 0. No automatic stock sync.
+- Owner-requested manual stock sync started 2026-11-30 19:57:38 UTC through the app's own
+  `POST /sync` (CSRF flow, inside the container); `refresh.py status`: `running`, source
+  `manual`. The app starts only the crypto scheduler; the stock schedule shown in status is
+  display only. Result pending.
+
+#### Review Result (2026-11-30)
+
+- **Done — Passed Review.** Code diff (commit `e789e48`): `run_quick` + `quick` subcommand in
+  `universe_select.py` and tests only; reuses `candidate_groups`, `COUNTRY_QUOTAS`,
+  `write_review`; no Yahoo/ECB, no membership change, no new route. Re-ran
+  `tests.test_universe_select`: **44 OK**.
+- Criteria, verified on production read-only: review CSV passes `read_selected` (1,000 rows,
+  no unfilled quotas); `universe_members` = 1,000 and equals the review's tickers; release
+  `350e230d84ec1a95` running and healthy, `current.json` matches the running image; prices
+  blank until sync; only crypto is scheduled (stock sync running, source `manual`); no stock
+  rows deleted (`stocks` grew to 9,708 as the sync added members).
+- Security: CSV 0600 / dir 0700; T212 key only in the root server `.env`; the temporary
+  private env file was deleted; no secrets printed (hash prefixes only). No credible issue.
+- Optional, non-blocking: leftover server artifacts `current.json.bak-20261130` and image tag
+  `allstocks-database:350e230d84ec1a95-prev` can be removed later; the deploy tool lost a
+  previous image when the same release tag was rebuilt; consider tagging by image ID in a
+  future deploy-tooling change.
+
+### Phase 3b: Delete stock rows outside the approved universe
+
+**Status:** Done — Passed Review
+**Depends on:** Phase 3a
+
+#### Owner Decision (2026-11-30) — supersedes "keep all rows" (Phase 3a) and Phase 5's report-before-deletion for this deletion
+
+The owner saw 9,695 rows live and said: "change plan delete all old existing stocks". Every
+`stocks` row whose `ticker` is not in `universe_members`, and its `yahoo_symbols` cache row, is
+deleted from production now, without waiting for Phase 5's rebuild report. Phase 5 still governs
+replacing the placeholder list with the real selection.
+
+#### Goal
+
+Production `stocks` holds only the approved members, so the dashboard shows at most 1,000 rows.
+
+#### Scope
+
+One manual, owner-authorized data operation on the production stock database: private backup,
+delete under the refresh gate, read-only verification. No code, schema or deploy change.
+
+#### Do Not Change
+
+`universe_members`, schema, crypto and refresh databases, app code, deploy checks,
+automatic-sync status.
+
+#### Reuse First
+
+`refresh.py hold` (deployment gate, waits for a running sync), SQLite's backup API inside the
+app container, existing read-only count checks.
+
+#### Steps
+
+1. Wait until the running manual sync is not `running` (`refresh.py status`).
+2. Hold the gate (`refresh.py hold`), so no sync starts during the change.
+3. Write a private (0600, dir 0700) consistent SQLite backup of the stock database under `/data`.
+4. In one transaction: delete `yahoo_symbols` and `stocks` rows whose ticker is not in
+   `universe_members`; refuse and roll back if `universe_members` is empty or the remaining
+   `stocks` count exceeds the member count.
+5. Release the gate; verify counts read-only and that the app is healthy.
+
+#### Acceptance Criteria
+
+- Every remaining `stocks` and `yahoo_symbols` ticker is in `universe_members`; `stocks` ≤ 1,000.
+- `universe_members` is still 1,000; crypto database unchanged.
+- A private backup taken immediately before the delete can restore the previous rows.
+- The app stays healthy; no automatic stock sync starts.
+- The dashboard "Shown" count is at most 1,000 (owner check after login).
+
+#### Verification
+
+Read-only SQLite counts before and after, backup integrity check (`PRAGMA integrity_check` and
+row count on the backup), `refresh.py status`, container health.
+
+#### Security Check
+
+Backup stays private inside the data volume; no secrets printed; no new route or port.
+Note: the next `deploy/update.sh` compares a fresh backup with its own copy, so pre-deleted rows
+are not a row-count change for its check.
+
+#### Execution Evidence (2026-11-30)
+
+- Waited for the manual sync: finished 20:31:19 UTC, state `partial`, summary `ok` 962,
+  `no_data` 36, `invalid` 1, `failed` 1, `resolved_by_isin` 20, no error.
+- One process in the app container (script piped via stdin, not stored in the image) held
+  `refresh.deployment_guard`, wrote `/data/backups/stocks_before_phase3b_20261130T203210Z.db`
+  (0600, dir 0700) via SQLite's backup API (`integrity_check` ok, 9,749 stock rows), then in one
+  transaction deleted **8,785** `stocks` and **192** `yahoo_symbols` rows not in
+  `universe_members` (guards: members non-empty, remaining ≤ members).
+- Read-only after: `stocks` 964, `universe_members` 1,000, non-member `stocks`/`yahoo_symbols`
+  0, `yahoo_symbols` 26, priced 962, price ≤ 0: 0. 36 members have no `stocks` row (the sync's
+  `no_data` tickers). App healthy; stock state `partial`, crypto `completed`; no new sync started.
+- Remaining criterion: the owner confirms the dashboard "Shown" count (expected 964) after login.
+
+#### Review Result (2026-11-30)
+
+- **Done — Passed Review.** No repository code changed; the operation was the documented
+  one-off script under `refresh.deployment_guard`, with backup, `integrity_check` and
+  transaction guards (empty members / remaining > members roll back).
+- Criteria re-verified read-only: every `stocks`/`yahoo_symbols` ticker is a member, `stocks`
+  ≤ 1,000 (964 then; 999 after Phase 3c). `universe_members` was 1,000 right after the delete
+  (Phase 3c later changed it to 999). Backup `stocks_before_phase3b_20261130T203210Z.db`:
+  integrity ok, 9,749 stocks, 218 `yahoo_symbols` (= 26 kept + 192 deleted), so it can restore
+  the previous rows. Crypto DB mtime 02:11:29 UTC, before the delete (unchanged). App healthy;
+  no automatic stock sync.
+- Dashboard: the app's own page (fetched inside the container, behind Caddy's login) shows
+  **Shown 999** now (964 at the time of 3b). Owner confirmation after login is still welcome but
+  the count is verified.
+- Security: backups 0600 in a 0700 dir inside the data volume; no secrets printed; no new
+  route or port. No credible issue.
+- Optional, non-blocking: the backups live on the same volume as the data; copy them off-host
+  if long-term retention matters. The 3c cleanup reused the `stocks_before_phase3b_` name.
+
+### Phase 3c: Refill the placeholder universe to 1,000 priced stocks
+
+**Status:** Done — Passed Review
+**Depends on:** Phase 3a
+
+#### Owner Decision (2026-11-30)
+
+After Phase 3b, 964 rows remained (36 members had no Yahoo data; 2 more stayed unpriced). The
+owner asked: "do the quick fix, fill to 1000". The placeholder stays ISIN-ordered and
+unranked; Phase 3/5 still replace it.
+
+#### Scope
+
+`quick --refill` in `universe_select.py` and its tests; then on production: `quick --refill`,
+`approve`, manual sync, delete non-member rows (Phase 3b procedure); repeat while gaps remain
+and candidates exist.
+
+#### Do Not Change
+
+`approve` validation, `sync` mapping, quotas, deploy checks, automatic-sync status, crypto.
+
+#### Reuse First
+
+`run_quick`, `candidate_groups`, `write_review`, `approve`, `POST /sync`, the Phase 3b script.
+
+#### Steps
+
+1. `--refill`: members without a stored `current_price` are added to a private
+   `quick_excluded.txt` (0600) in the output directory; ISINs whose chosen ticker is excluded are
+   skipped; each quota is filled in ISIN order as before.
+2. Tests: excluded tickers skipped and remembered, priced members kept, file private.
+3. Local suites; deploy via `deploy/update.sh`; run the production loop.
+
+#### Acceptance Criteria
+
+- Unit tests prove excluded tickers are never re-picked and priced members keep their place.
+- After the last round, every `stocks` row is a member and priced rows are as close to 1,000
+  as candidates allow; any remaining gap is reported per country, not padded.
+- No automatic stock sync; private files 0600/0700; backup before each deletion.
+
+#### Verification
+
+`tests.test_universe_select`, full app suite, `tests/check_deploy.py`, read-only production counts.
+
+#### Security Check
+
+No new route; exclusion file private and contains tickers only; T212 key stays server-side.
+
+#### Execution Evidence (2026-11-30)
+
+- `universe_select.py`: `_quick_exclusions` + `run_quick(..., refill_db=)` + `quick --refill`.
+  New test `test_quick_refill_skips_unpriced_members_for_good`; mutation (ignore exclusions)
+  fails it. Local: `tests.test_universe_select` **45 OK**, app suite OK, `tests.check_deploy`
+  OK, `git diff --check` clean. Deployed release `d812823415ae847a` via `deploy/update.sh`
+  (server `.env` preserved); healthy.
+- Round 1: `quick --refill` excluded 38 unpriced tickers, selected 1,000 (no unfilled);
+  `approve` and the first sync attempt hit Trading 212 **429** right after `quick` and were
+  retried ~70 s later (no change on failure). Approved 1,000; manual sync 20:41–20:57 UTC
+  `completed`: `ok` 999, `no_data` 1. Backup `stocks_before_phase3b_20261130T205758Z.db`, then
+  deleted 2 non-member rows: `stocks` 999, all priced, price ≤ 0: 0.
+- Round 2: excluded `ALTTUp_EQ` (IT, no data); Italy has no further candidate, so 999 selected
+  (`unfilled` IT 1, reported, not padded). Approved 999; sync started 21:00:33 UTC.
+- **999 is the maximum for the placeholder** with current Trading 212 supply and exclusions.
+- Round 2 sync finished 21:16:55 UTC `completed`: `ok` 999, no `no_data`/`invalid`/`failed`.
+  Read-only: `stocks` 999, priced 999, price ≤ 0: 0, `universe_members` 999, non-member
+  `stocks`/`yahoo_symbols` 0 (no deletion needed). App healthy. Reaching 1,000 needs a quota
+  change (Italy exhausted), which this phase does not make.
+
+#### Review Result (2026-11-30)
+
+- **Done — Passed Review.** Code committed by the owner in `ae7f540` (`universe_select.py`:
+  `_quick_exclusions`, `refill_db`, `--refill`; one new test). It reuses `run_quick`,
+  `candidate_groups`, `write_review`; `approve`, sync mapping and quotas are unchanged. The
+  deployed `/app/universe_select.py` hash equals `ae7f540`'s (`fbecf62cd479`).
+  `tests.test_universe_select` re-run: **OK**.
+- Criteria: the test proves excluded tickers are never re-picked (including after they stop
+  being members) and priced members keep their places. Production: 999 stocks, all priced,
+  all members, `unfilled` IT 1 reported, not padded; backup before the deletion round; no
+  automatic stock sync; `quick_excluded.txt` 0600 with 39 tickers only.
+- Security: read-only DB access via URI; private temp file + `os.replace` (O_EXCL/O_NOFOLLOW);
+  no new route; no secrets printed. No credible issue.
+- Optional, non-blocking: `with sqlite3.connect(...)` does not close the connection (short CLI
+  run, harmless); a ticker excluded once stays excluded even if Yahoo gets data later
+  (intended for the placeholder; Phase 3/5 replace it); the exclusion file is saved before the
+  Trading 212 call, so a failed fetch still records the exclusions (harmless).
 
 ### Phase 4: Add independent validation
 
