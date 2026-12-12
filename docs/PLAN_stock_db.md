@@ -15,6 +15,9 @@ For each selected stock, the only market values stored are:
 Identity, selection and quality fields listed under "Data changes" may also be stored. A missing
 value is better than a wrong value.
 
+Deployment maintenance in Phases 9–10 adds automatic backup retention so ordinary repeated
+deployments do not fail merely because ten backup directories have accumulated.
+
 ## 2. Non-Goals
 
 - No all-stock coverage, ETFs, warrants or funds in the selected list.
@@ -31,6 +34,38 @@ value is better than a wrong value.
 
 ## 3. Constraints
 
+- **Owner-requested retention plan (2026-12-09):** plan the permanent fix in Phases 9–10 of
+  this existing active plan. The planned policy retains the newest **five complete backups**
+  plus any additional material required for unresolved recovery. It supersedes the fixed
+  ten-directory/manual-archive policy in `deploy/manage.py`, `deploy/ROLLOUT.md` and the
+  archived deployment plan for this scope. It also supersedes Phase 8's preserve-all-complete
+  restriction for future reviewed retention, not for that already recorded cleanup. The
+  current request authorizes planning only: no implementation, server deletion or deployment.
+  **Execution authorization:** the owner subsequently requested Phase 9. Implement and verify
+  that phase locally; Phase 10 and all production operations remain unstarted.
+  **Latest owner clarification:** cover local/manual updates and GitHub Actions automatic
+  and manual deployments through the same retention implementation; preserve both paths.
+  Phase 9 owns deployment-tool retention and its documentation; Phase 5 retains stock-data
+  release approval and unrelated documentation work. Other phases' statuses/evidence remain.
+- **Owner-requested durable-fix rule (2026-12-09):** add a standing rule to `AGENTS.md`
+  requiring diagnosis and prevention of recurrence when suggesting, planning or implementing
+  fixes. Phase 8's deletion was temporary recovery, not a durable retention solution. This
+  follow-up changed instructions only; automatic retention is now planned in Phases 9–10
+  and remains unfinished.
+- **Owner-requested backup cleanup (2026-12-09):** Phase 8 may delete the three identified
+  incomplete deployment backups to clear the ten-backup deployment limit. This supersedes
+  archive-only guidance for these incomplete sets; all complete database snapshots stay intact.
+  Local Git preserves code, not database or private environment snapshots. No deployment,
+  retention-policy change or live-data deletion is authorized by this cleanup.
+- **Owner-requested README maintenance (2026-12-09):** correct `README.md` now in
+  Phase 7 using current code and dated deployment evidence. The owner's follow-up also
+  adds a conventional open-source README format rule to `AGENTS.md`, omitting license
+  discussion while preserving security/provider-use disclosures. The latest follow-up applies
+  that structure to README itself; historical production counts and phase-by-phase narration
+  stay in this plan. This supersedes deferring all
+  README corrections to Phase 5. Phase 5 still owns documentation of its eventual reviewed
+  selection/release and the remaining deployment/environment documents. This maintenance
+  does not start blocked selection, validation, production operations or deployment work.
 - **Owner decision on CI/CD (2026-11-27):** `docs/done/PLAN_ci_cd.md` may coexist as the sole
   additional active plan under the `AGENTS.md` exception. **Latest owner clarification:**
   it governs automatic tests on all branches and PRs, with automatic deployment only from
@@ -73,8 +108,10 @@ value is better than a wrong value.
   records why it is unavoidable.
 - Each phase ends with passing checks, a summary and owner approval. No commit or push unless
   the owner asks.
-- Do not press or run a live stock sync before Phase 5. The current sync still uses the old
-  all-stock calculation.
+- The original ban on live stock sync before Phase 5 is superseded only for the
+  owner-approved placeholder release/syncs in Phases 3a–3c. Those phases use the corrected,
+  approved-member-only sync. Phase 5 still governs replacing that placeholder with the
+  reviewed volatility selection.
 
 ## 4. Current Understanding
 
@@ -96,8 +133,9 @@ value is better than a wrong value.
   row-count changes, so Phase 5 needs a reviewed migration.
 - `deploy/release.py` ships an explicit file list. Any new runtime module must be added to it and
   to the `Dockerfile`.
-- README, `.env.example`, `deploy/ROLLOUT.md` and `docs/deployment.md` still describe automatic or
-  all-stock behavior. This plan wins until Phase 5 updates them.
+- At this audit date README, `.env.example`, `deploy/ROLLOUT.md` and `docs/deployment.md`
+  still described automatic or all-stock behavior. This plan wins; Phase 7 corrects README
+  now, while Phase 5 retains the remaining documentation updates.
 - The server has 1 CPU, 1.9 GB RAM and about 33 GB free disk, shared with TradingSupport.
 - WallStreetOdds is US-only and its terms on automated storage are unclear. EODHD's free plan has
   no stock all-time fields. Neither is part of this plan.
@@ -125,6 +163,11 @@ and non-US coverage; how yfinance's split-adjusted values behave for serial reve
 `sync.py`, `app.py`, `refresh.py`, `templates/index.html`, `tests/test_sync.py`, `tests/test_app.py`,
 `deploy/release.py`, `deploy/manage.py`, the live stock DB (read-only) and research report
 `Volatile stock universe selection` from 2026-11-22.
+
+For retention: `deploy/manage.py` (`apply`, `recover`, `restore`, `locked`, `preflight`),
+`deploy/data.py`, `deploy/release.py`, `tests/check_deploy.py`, `tests/check_deploy_docker.py`,
+`tests/check_ci.sh` and `deploy/ROLLOUT.md`. Use Phase 8's dated server inventory; planning
+does not require another production connection.
 
 ## 6. Simplest Implementation Strategy
 
@@ -195,8 +238,9 @@ Extend the existing migration pattern in `sync.init_db`. Add to `stocks`: `curre
 proposals stay in the private review file. No history table.
 
 `current_price` replaces `opening_price` in dashboard values and distance calculations. Existing
-columns remain until the Phase 5 reviewed migration. Existing non-member rows are removed from
-the live table only in Phase 5, after backup and owner approval.
+columns remain until the Phase 5 reviewed migration. The original deferral of all non-member-row
+deletion to Phase 5 is superseded for the owner-approved placeholder cleanup in Phases 3b/3c;
+Phase 5 still governs replacement with the reviewed volatility selection.
 
 Verification values: `SINGLE_SOURCE`, `CONSISTENT`, `DISAGREES`. Agreement means consistency,
 not proof.
@@ -214,12 +258,95 @@ non-US current prices per day after its terms are confirmed. All-time values rem
 With validation run only on two sync days, a full 800-stock non-US rotation takes about 18 weeks;
 if the manual validation command is run daily, it takes about 5 weeks.
 
+### Automatic deployment backup retention (Phases 9–10)
+
+**Observed cause:** `apply()` refuses any installation with ten entries in `backups/` before
+building the candidate. It counts incomplete attempts and temporary directories as well as
+usable snapshots. There is no automatic rotation or durable attempt-outcome classification.
+`recovery.json` is written before the databases, so its presence does not prove a usable backup
+or a successful deployment. Phase 8 removed three incomplete attempts; seven complete sets
+remain in that dated inventory. Normal deployments will reach ten again without this change.
+
+**Smallest implementation:** extend the existing updater and recovery metadata, using only the
+standard library and existing helpers. No new module/service, scheduler, CLI setting, environment
+variable, database schema or GitHub workflow is needed. A fixed, reviewed retention constant of
+five is sufficient; do not add a generic retention framework. Both manual and CI deployment
+already call the same updater. Retention runs during deployment, not as a separate background job.
+
+**Policy and ordering:**
+
+- Manage only validated direct children of this app's `backups/` with the existing backup-ID
+  format. Order by the validated UTC timestamp in the ID, with the suffix as a deterministic
+  tie-breaker, not mutable filesystem modification times.
+- A complete backup has the private environment/recovery metadata, all three consistent SQLite
+  snapshots and a matching `data.json` report. Reuse snapshot integrity/schema/count inspection;
+  existence and nonzero file sizes alone are insufficient. Snapshot completeness and deployment
+  outcome are separate facts: a failed candidate can still leave a usable complete backup.
+- Keep the newest five validated complete sets, including the current attempt once verified.
+  Always protect the current in-flight attempt and any unresolved cutover/rollback/recovery
+  material, even if older than five. Protected extras may exceed five; never impose another
+  arbitrary directory-count failure on them. Unknown or unsafe material is preserved and
+  reported for investigation rather than deleted to meet a count.
+- Add small optional, versioned lifecycle metadata to the existing `recovery.json`, preserving
+  its `previous`, `candidate` and `backup` fields. Atomically record snapshot readiness, whether
+  cutover has begun, and the terminal outcome (deployed, rolled back, or aborted before cutover).
+  Persist cutover intent before changing live configuration. Interrupted or failed rollback
+  stays unresolved until explicit verified recovery; do not infer resolution from age alone.
+  Recognize and validate only the expected private atomic-write leftovers from `write_private`
+  during restart reconciliation; arbitrary extra files remain an error, not cleanup targets.
+  Execution clarification: record snapshot readiness after the previous-image compatibility
+  check; candidate compatibility still gates cutover. If candidate validation fails before
+  cutover, the verified previous-image snapshot can participate in rotation on the abort path.
+  This supersedes requiring both compatibility checks before rotation on that no-cutover path,
+  preventing repeated rejected candidates from accumulating complete copies indefinitely.
+  A new attempt that never reached snapshot readiness is disposable after a proven pre-cutover
+  abort; it cannot justify retiring older complete snapshots. Adopted legacy records use a
+  distinct settled outcome rather than inventing their historical deployment result.
+- Hold the existing exclusive deployment lock for classification, metadata changes and pruning.
+  Keep the existing refresh gate around snapshots/cutover/recovery. Validate the candidate and
+  current installation before deleting material. Build/test, create and verify the fresh
+  snapshot with existing compatibility/rollback-image checks, then prune eligible old complete
+  sets before cutover. Never remove the last good snapshot to make a new backup possible.
+- Remove provably abandoned incomplete pre-cutover attempts automatically on the next updater
+  run. A normal handled failure records its outcome; a killed process is reconciled under the
+  lock from persisted lifecycle state and verified runtime state. An unresolved cutover stops
+  another deployment with an actionable recovery error before creating more attempts.
+- Pruning must be restart-safe: validate the whole proposed deletion set first, durably mark
+  eligible sets as retired, then remove only expected private files, recovery metadata last.
+  A retry resumes an interrupted retired-set deletion or removes its empty directory without
+  reclassifying it as a valid snapshot. No unrestricted recursive or wildcard removal.
+- Retention replaces only the ten-entry guard. Host identity, ownership, disk/memory headroom,
+  backup integrity, migration, refresh drain, health and rollback checks remain. Insufficient
+  space or unsafe/unresolved state still fails safely. Failures before cutover leave the
+  running app alone; cleanup errors must not be reported as a successful completed update.
+
+**Existing backups and recovery compatibility:** legacy records without lifecycle metadata
+remain recoverable. Validate their paths, file safety, snapshots and reports read-only before
+adoption. Use a matching current release/image, healthy runtime and an unambiguous latest legacy
+candidate checkpoint to reconcile older settled attempts; any later/ambiguous attempt remains
+protected and requires investigation. Do not equate "no lifecycle field" with "safe to delete".
+The seven-complete-backup Phase 8 fixture must rotate on the first new updater run without
+manual pre-cleanup. The updated explicit recovery path must record successful resolution so
+the protected set does not grow forever; preserve failed recovery material. Old helpers must
+still be able to read retained records with optional fields, and no release/image pruning is added.
+
+**Operational boundary:** this prevents routine backup-count exhaustion, not real disk failures
+or unsafe recovery states. Record secret-free backup IDs, counts and cleanup/failure stage;
+never print environment contents, raw provider errors or raw Docker inspection. Detailed
+retention documentation belongs in `deploy/ROLLOUT.md`, not an internal-history README section.
+
 ## 7. Security Considerations
 
 Keep secrets in ignored env files and out of logs, reports and fixtures. Treat provider and
 Trading 212 text as untrusted: use parameterized SQL, template escaping, CSV formula escaping and
 validated symbols. Manual stock sync stays behind login and CSRF. Selection and validation are
 CLI-only, with no public maintenance route or Docker socket. Local exports stay private and Git-ignored.
+
+Retention deletes private recovery data as root: validate directories and every child without
+following links; reject unexpected ownership, shared modes, hard links, symlinks, special files,
+path escapes and unknown entries. Keep operations confined to the fixed app backup tree and
+the existing lock. Protect unfinished recovery, and preserve secrets and app data. Tests must
+prove that adversarial entries cannot redirect deletion or cause protected backups to be removed.
 
 ## 8. Implementation Phases
 
@@ -1442,13 +1569,17 @@ no secrets or environment files are read by the check, and backups stay private 
 
 #### Goal
 
-After owner approval, the live dashboard shows the corrected 1,000-stock list.
+After owner approval, the live dashboard shows the corrected list of up to 1,000 stocks.
 
 #### Scope
 
 A rebuild on a database copy, `docs/REBUILD_REPORT.md`, a reviewed schema/data migration, owner
 review, manual release, first sync, and updates to README, `.env.example`, `deploy/ROLLOUT.md` and
 `docs/deployment.md`.
+
+Phase 7 brings README up to date ahead of this release; this phase must update it again to match
+the approved replacement selection. The placeholder release, manual syncs and cleanup in
+Phases 3a–3c are already owner-approved exceptions to this phase's original ordering.
 
 #### Do Not Change
 
@@ -1471,7 +1602,8 @@ TradingSupport, crypto data or automatic-sync status.
 
 #### Acceptance Criteria
 
-- **The owner approves the report before live data changes.**
+- **The owner approves the report before this phase changes live data.** The earlier blanket
+  prerequisite is superseded only for the placeholder operations in Phases 3a–3c.
 - The live list matches the approved list, has at most 1,000 stocks and has no stored price at or
   below 0.
 - Every row passes the ordering rule or is flagged and reported.
@@ -1674,3 +1806,474 @@ runs or pending stock evidence, the current criteria above win.
   restart policy is `unless-stopped`; the shared server was not rebooted. All five
   TradingSupport containers kept their IDs and start times. Port 8000 still has no
   host listener, and the public route still returns 401 without credentials.
+
+### Phase 7: Refresh README for the current placeholder dashboard
+
+**Status:** Done — Passed Review
+**Depends on:** Phase 3c
+
+#### Goal
+
+README accurately explains the implemented dashboard, local startup and remaining selection work.
+
+#### Scope
+
+`README.md`, the owner-requested README-format rule in `AGENTS.md`, and this plan's
+maintenance/evidence only. The latest follow-up applies the conventional open-source structure
+to README, superseding the earlier instruction-only follow-up's narrower scope.
+
+#### Do Not Change
+
+Application code, credentials, data, schedules, deployment settings or other phases' status.
+
+#### Reuse First
+
+Current app/CLI/Compose/workflow definitions and the dated Phase 3a–3c release evidence.
+
+#### Steps
+
+1. Compare README with the whole active plan and current code/configuration.
+2. Correct stock coverage, price semantics, manual refresh, demo setup and deployment status.
+3. Explain local placeholder proposal/review/approval and distinguish it from pending real selection.
+4. Check local links, shell examples, factual claims and the diff without starting services/jobs.
+5. Apply the README-format rule: overview, features, prerequisites, installation, configuration,
+   usage, testing and contributor/documentation links; omit licensing discussion and keep
+   internal history in supporting docs.
+
+#### Acceptance Criteria
+
+- Stocks are described as approved STOCK members only, up to 1,000 across 23 country quotas;
+  the placeholder is clearly unranked. The earlier requirement to repeat the dated 999-stock
+  count in README is superseded by the open-source structure request; its evidence stays here.
+- Manual stock sync, latest valid close/date, split-only extrema and seven-day staleness match code.
+- Fresh local setup explicitly chooses demo and requires member approval before stock prices load.
+- Crypto's daily schedule and configurable history backfill remain correctly documented;
+  unfinished volatility selection/validation is clearly identified.
+- CI/CD and manual deployment descriptions agree with the workflow and the active plan;
+  older deployment-document schedule text is explicitly superseded.
+- README local links resolve, shell examples parse and `git diff --check` passes.
+- `AGENTS.md` requires a conventional open-source README structure, omits license discussion
+  and preserves required security/provider-use disclosures.
+- README follows that structure, with no license section/badges/discussion, internal phase
+  narration or deployment-history timeline; required security/provider-use disclosures remain.
+
+#### Verification
+
+Read-only source comparison, local Markdown-link checks, `bash -n` on shell examples and
+`git diff --check`. No provider requests, production checks or application imports are required.
+
+#### Security Check
+
+Confirm no secret values, weakened login/CSRF guidance or new public port instructions;
+retain private data/provider-use guidance and flag the recorded Yahoo terms risk.
+
+#### Execution Evidence (2026-12-09)
+
+- Working tree was clean at start; changes are limited to README and this plan. Read the
+  whole active plan, checked dependencies (Phase 3c passed review) and reconciled older
+  blanket sync/deletion/report restrictions with the existing Phase 3a–3c owner exceptions.
+  Phase 5 retains the reviewed volatility release and future documentation updates; its goal
+  now says "up to 1,000", matching the plan's existing quota/empty-seat rules.
+- README now describes approved STOCK members, the dated 999-stock ISIN-ordered placeholder,
+  unfinished volatility selection/validation, latest close/date, split-only extrema, calendar
+  year, manual refresh and seven-day staleness. Compared these claims with `sync.py`,
+  `app.py`, `refresh.py`, `universe_select.py` and Phase 3c's production evidence.
+- Local setup explicitly corrects `.env.example`'s old live default to demo, explains the
+  empty-membership no-op and documents `quick`, review and `approve` before manual sync.
+  Crypto defaults/backfill/database behavior match `crypto_sync.py`; CI/CD and manual
+  deployment descriptions match `.github/workflows/ci-cd.yml` and the existing deploy tools.
+- Read-only Python standard-library checks passed: all **6 local Markdown links**, including
+  the deployment fragment, resolve; all **5 shell blocks** pass `bash -n`; AST/source checks
+  confirm **23 quotas totaling 1,000**, member-only sync, crypto-only scheduler, CLI names
+  and review filename. Two-file diff scope and `git diff --check` passed.
+- Security review: no secret values added/read, no runtime/security settings changed; private
+  files, localhost binding, proxy login, CSRF, stable secret and recorded Yahoo terms risk
+  remain explicit. No credible security issue found in this documentation change.
+- No app imports, provider requests, service startup, production access, deployment, commit
+  or push. Runtime tests were not run because no executable code changed. Phase 7 is
+  **Ready for Review**; unfinished phases retain their status and the plan remains active.
+
+#### Owner-Requested Instruction Follow-up (2026-12-09)
+
+- Added `AGENTS.md`'s README-format rule: conventional open-source sections for users and
+  contributors, practical examples, internal history kept in supporting docs, and no license
+  section, badges or discussion. Required security/provider-use disclosures remain in scope.
+- Updated this phase's scope and criterion for the explicit follow-up. Reviewed for consistency
+  with the existing plan; README and runtime files are unchanged by this follow-up.
+- Inspected the two-file diff; `git diff --check` passed. No runtime tests needed for this
+  instruction-only change. No security controls changed; phase remains **Ready for Review**.
+
+#### README Structure Follow-up (2026-12-09)
+
+- Applied the README-format rule to README itself: concise overview, features, prerequisites,
+  installation, configuration table, usage, testing, deployment, security/provider use and
+  contributing. Kept historical counts and phase-by-phase deployment evidence in this plan;
+  removed license discussion while preserving the explicit Yahoo terms risk and access controls.
+- Retained demo setup, private credentials/files, approval before stock prices load, placeholder
+  limitations, manual stock refresh, crypto schedule, storage and reviewed production changes.
+  Reused existing commands/configuration; no runtime behavior or dependency changed.
+- Checks passed: **9 standard sections**, **7 local links/anchors**, **5 shell examples** via
+  `bash -n`, **8 configuration keys** against `.env.example`, no licensing discussion or internal
+  history in README, and `git diff --check`. Inspected the actual README diff. Existing
+  `AGENTS.md` changes were preserved; this follow-up changed only README and this plan.
+- No app imports, provider calls, services, production access, commit or push. Runtime tests
+  were not run for this documentation-only restructuring. No security issue identified;
+  phase is **Ready for Review**. Later project work remains outside this follow-up.
+
+#### Review Result (2026-12-12) — Done — Passed Review
+
+- Re-checked the committed README: 9 standard sections; all 7 local links/anchors resolve; all 5
+  shell blocks pass `bash -n`; no license discussion; Yahoo terms risk and access controls kept.
+- Claims match code/config: up to 1,000 approved stocks across 23 quotas, unranked `quick`
+  placeholder, explicit `T212_ENVIRONMENT=demo`, approval before sync, manual stock sync,
+  seven-day staleness and the CI/CD triggers in `.github/workflows/ci-cd.yml`.
+- `AGENTS.md` README-format rule is present. No secrets or weakened security guidance.
+  No blocking issues.
+
+### Phase 8: Remove incomplete backups blocking deployment
+
+**Status:** Done — Passed Review
+**Depends on:** None
+
+#### Goal
+
+Reduce the active deployment backup count below ten while retaining every complete backup.
+
+#### Scope
+
+Delete only `20261130T191833-e71b1bd4`, `20261130T191929-f486d848` and
+`20261130T192231-ca0b2dd6` under `/home/ubuntu/allstocksDatabase/backups`.
+Read-only inspection found each contains only `environment` and `recovery.json`, with no DB.
+The owner's follow-up also adds the durable-fix rule to `AGENTS.md` and records that this cleanup
+does not prevent the backup-limit failure from recurring. It does not implement retention.
+
+#### Do Not Change
+
+Complete backups, releases/images, deployment code/gates, live data/configuration or services.
+Do not rerun deployment as part of this cleanup.
+
+#### Reuse First
+
+The existing deployment lock and fixed backup directory; use exact names, no broad deletion.
+
+#### Steps
+
+1. Inventory backup contents and confirm app health without reading credential values.
+2. Hold the existing deployment lock; revalidate host, paths, exact contents and retained sets.
+3. Delete only the two metadata files and directory in each approved incomplete set.
+4. Verify seven complete backups remain, current release/data paths are untouched and app healthy.
+5. Add the owner-requested durable-fix rule and identify the remaining recurrence risk.
+
+#### Acceptance Criteria
+
+- The three named incomplete backups are absent; all seven complete backup sets remain unchanged.
+- Active backup count is seven, below the updater's ten-backup limit.
+- Current release stays `d812823415ae847a` and the app stays healthy; no deployment or live-data write.
+- No credential values are printed and no symlink or unexpected backup contents are deleted.
+- `AGENTS.md` requires addressing recurring causes and clearly labeling temporary workarounds;
+  this cleanup is explicitly documented as temporary recovery, not a retention-policy fix.
+
+#### Verification
+
+Under the deployment lock compare retained file identities, sizes and timestamps before/after;
+check count, exact remaining names, release record and Docker health. `git diff --check`.
+
+#### Security Check
+
+Strict SSH trust; known server only; refuse unsafe paths, unexpected files or changed state;
+retain complete snapshots/private permissions; no credential contents in output.
+
+#### Execution Evidence (2026-12-09)
+
+- Read-only inventory confirmed ten sets, including the three named failed-attempt sets with
+  only `environment`/`recovery.json`; seven sets contain all three databases and recovery data.
+  Explained that local Git does not preserve database/private-configuration snapshots.
+- Owner-authorized cleanup ran over strict SSH on the verified host under the existing exclusive
+  deployment lock. Revalidated exact paths, ownership/private modes, regular files, link counts,
+  expected recovery metadata and app health before deleting only the three incomplete sets.
+- Result: **7 complete backups remain**, below the ten-set gate. All 42 retained files have
+  identical inode, size, modification timestamp and mode before/after. Current release record
+  is byte-identical (`d812823415ae847a`); the app remains healthy. No live data, configuration,
+  releases/images, retention settings or service state changed; no deployment was triggered.
+- No credential values printed; no security issue identified. `git diff --check` passed.
+  Phase is **Ready for Review**; retrying the production deployment is separate work.
+
+#### Durable-Fix Instruction Follow-up (2026-12-09)
+
+- Added `AGENTS.md`'s durable-fix rule: diagnose recurrence under normal future use, address
+  causes, preserve safeguards, and explicitly label temporary recovery with a permanent follow-up.
+- The three-set deletion leaves seven backups; further deployments can reach ten again.
+  Clearing the count did not fix retention. Permanent follow-up, **not implemented**: define
+  and implement bounded automatic app-backup retention under the deployment lock (now planned
+  in Phases 9–10), preserving
+  required complete/recovery snapshots and handling incomplete failed-attempt sets. Verify
+  repeated deployments beyond the retention threshold plus failure/recovery cases.
+- This follow-up changed instructions/plan only, preserving earlier cleanup evidence and
+  all other phases' status. Inspected the instruction diff; `git diff --check` passed.
+  No runtime tests, server operations or security-control changes; phase is **Ready for Review**.
+
+#### Review Result (2026-12-12) — Done — Passed Review
+
+- Reviewed from the recorded execution evidence; production was not accessed again for this
+  review. Evidence covers every criterion: only the three named incomplete sets deleted under
+  the deployment lock with strict SSH, seven complete sets with 42 unchanged file identities,
+  release `d812823415ae847a` byte-identical, app healthy, no credentials printed.
+- The durable-fix rule is present in the working-tree `AGENTS.md`, and the cleanup is labeled as
+  temporary. The permanent fix is Phase 9 (passed review); Phase 10 must still release it.
+  No blocking issues.
+
+### Phase 9: Implement automatic backup retention for local and CI deployment
+
+**Status:** Done — Passed Review
+**Depends on:** None
+
+#### Goal
+
+The shared updater automatically keeps five complete backups plus protected recovery material,
+so repeated local or GitHub Actions deployments do not exhaust a folder-count limit.
+
+#### Scope
+
+`deploy/manage.py`, retention-only clarification in `deploy/ROLLOUT.md`, and the existing host
+and Docker deployment tests. Reuse `deploy/data.py` snapshot validation without changing its
+migration allowance. Change that helper only if necessary to expose the existing read-only
+validation; record the reason. Keep all logic in existing modules. Verify the current release
+allowlist already ships changed runtime helpers; do not expand it without an actual new need.
+
+This phase is implementation and isolated verification only. It does not depend on Phase 8's
+one-time deletion: the first new updater must handle an installation already at or above ten.
+
+#### Do Not Change
+
+Application behavior/data/schema, schedules, provider access, live credentials, proxy, other services,
+GitHub workflow eligibility, `ENABLE_AUTO_DEPLOY`, SSH trust, deployment/refresh locks or the
+reviewed migration allowance. No image/release/staging cleanup, new cron/service, public route,
+retention CLI/environment option, production access, commit, push or live deployment.
+
+#### Reuse First
+
+`locked`, `write_private`, `record_at`, `inspect_app`, `data_operation`, `healthy`, `restore`,
+`recover`, `release.private_file`, and the three database names/validation in `deploy/data.py`.
+Extend existing `tests/check_deploy.py` fixtures and `tests/check_deploy_docker.py` drill instead
+of creating another runner. Local `deploy/update.sh` and `deploy/ci.py` already share `apply()`.
+
+#### Steps
+
+1. Recheck the whole plan and actual updater/recovery flow. Establish regression fixtures for
+   the ten-entry failure, Phase 8's seven complete legacy sets, incomplete attempts, and
+   unresolved rollback. Confirm the full private backup-file schema before implementing deletion.
+2. Implement the fixed five-complete-backup policy and optional lifecycle metadata specified in
+   section 6. Preserve old recovery fields and compatibility. Add a small shared validation/
+   classification/pruning path inside `manage.py`; do not duplicate it in the CI client or shell.
+3. Integrate classification and interrupted-attempt reconciliation under the existing deployment
+   lock. Replace the ten-entry check, retain disk/headroom checks, and protect unknown or pending
+   recovery. Handle first-upgrade legacy adoption conservatively; never infer safety from age,
+   folder count, filenames alone or missing lifecycle metadata.
+4. Persist snapshot readiness and cutover intent in the correct order. Verify a new consistent
+   snapshot and both compatibility checks before retiring any older complete backup. Integrate
+   terminal success/abort/rollback state and successful explicit recovery, including interrupted
+   writes. A rollback failure keeps its material protected and stops another update safely.
+5. Implement validated, bounded, restart-safe deletion of eligible retired sets and abandoned
+   pre-cutover partial sets. Interrupted deletion resumes safely; permission/validation failure
+   returns a clear secret-free error before cutover. No whole-tree/wildcard deletion or deletion
+   of material outside this app's backup tree. Do not silently ignore cleanup failure.
+6. Add recurrence, recovery and adversarial-path tests below. Extend the existing isolated Docker
+   drill with an installation seeded beyond ten backups and real snapshot/update/rollback/recovery
+   operations. Use host fixtures for long repeated sequences, avoiding twelve image rebuilds.
+7. Update only the retention/recovery passages of `deploy/ROLLOUT.md`: five plus protected sets,
+   incomplete-attempt cleanup, legacy behavior, preserved gates, recovery on failure and the same
+   behavior for local/manual and automatic/manual GitHub Actions deployment. Remove the obsolete
+   ten-set/manual-archive requirement. Preserve unrelated historical/deployment instructions.
+8. Run targeted tests, required full verification and security review. Record actual results,
+   known limits and changed files; stop at Ready for Review without production operations.
+
+#### Acceptance Criteria
+
+- **Recurrence:** at least 16 consecutive successful `apply()` update invocations on disposable
+  fixtures complete without manual deletion; after each settled update exactly the newest five
+  complete backups remain once five exist, with a temporary extra allowed while creating the next
+  verified snapshot. Exercise the real retention/integration path, not a mocked pruning helper.
+- **First upgrade:** a legacy fixture matching Phase 8's seven complete sets and a valid fixture
+  with at least ten legacy complete sets plus abandoned partials both update and rotate safely.
+  Required retained legacy snapshots/records are unchanged except optional lifecycle adoption;
+  legacy explicit recovery and old-reader compatibility with extra fields are demonstrated.
+- **Protection:** an older unresolved recovery set survives normal retention even outside the
+  newest five. A pending cutover/failed rollback blocks unsafe new cutover, not because of count.
+  Explicit verified recovery settles it and makes later retention possible; failed recovery
+  leaves it protected. Ambiguous legacy material is preserved with an actionable diagnostic.
+- **Failure sequencing:** build/test, snapshot, candidate-check, rollback-image-check and cleanup
+  failures before cutover do not change the live image/environment/data. A partial new backup
+  never justifies deleting the last good complete backup. Repeated pre-cutover failures do not
+  leave an unbounded pile of safely classifiable partials or block on ten directories.
+- **Interruption:** injected termination before snapshot completion, before/after cutover intent,
+  after health/current-record update and midway through retired-set deletion has defined safe
+  restart behavior. Recoverable cleanup resumes idempotently; uncertain cutover stays protected.
+- **Deletion security:** symlinked root/sets/children, hard-linked/shared/wrong-owner files,
+  malformed IDs/records, path traversal, special or unexpected files and corrupted databases/
+  mismatched reports are refused without deleting protected material or changing an outside
+  sentinel. Validate the entire selected batch before deleting its first member.
+- **Shared entrypoints:** local updater, automatic verified-main CI and manual-main CI all reach
+  the same policy with no duplicated retention implementation. Existing source-revision,
+  switch, credential, failed-check, non-main and manual-deployment eligibility tests still pass.
+  Client `--dry-run` performs no cleanup, reads no production environment and uses no SSH.
+- **Recovery and isolation:** the real Docker drill seeded past ten completes update, failed-
+  cutover rollback and explicit recovery of a retained set; stock/crypto integrity and counts,
+  refresh metadata and private environment are preserved. An unrelated sentinel remains running
+  with its original identity. Tests use disposable state and dummy keys, with no production SSH.
+- **Safeguards and observability:** existing host/trust, disk/memory, drain, data-compatibility,
+  health and rollback checks remain effective. Messages report only backup IDs, counts and safe
+  stages; credential fixtures never appear in logs. No new dependency/service/config surface.
+- **Documentation and checks:** obsolete ten-set guidance is replaced with the implemented policy
+  for both deployment paths. Required checks below pass on the final implementation; no plan
+  criterion is claimed passed merely because a fixture was specified.
+
+#### Verification
+
+Start with `python3 -m unittest tests.check_deploy -q` for the targeted host regressions.
+Then run `bash tests/check_ci.sh` on the final change: it includes host CI/deployment regressions,
+network-disabled app unittests, the real Docker deployment/recovery drill, production security smoke
+checks and the packaged updater dry run. These are isolated checks, not production rollout.
+Run `git diff --check` and inspect `git diff --stat` plus every changed-file diff. Do not import
+`app` on the host or use real provider credentials. Record any unavailable check as unverified.
+
+#### Security Check
+
+Review deletion boundaries and restart windows before functional approval. Prove that locks and
+path/file ownership checks cannot be bypassed, secrets stay private, protected rollback material
+survives errors, and no global Docker prune/live database restore occurs. No mutation is allowed
+merely because a directory is old or the count is high. Keep the existing app/deployment security
+gates; unsafe state remains a failure requiring investigation.
+
+#### Execution Security Gate (2026-12-09)
+
+- Final review found the initial deletion loop re-enumerated directory contents after validation.
+  An isolated injected-file regression failed: an unexpected private file added during retirement
+  was deleted. Marked the phase security-blocked; no production files were involved.
+- Corrected the in-scope boundary: recheck the complete retirement batch after metadata writes,
+  and delete only names from the original validated inventory. New/unexpected names are preserved
+  and cause a safe failure. The previously failing regression now passes. Resumed In Progress
+  after resolving this blocker; full final verification is required again before readiness.
+
+#### Final Verification Evidence (2026-12-12)
+
+- `python3 -m unittest tests.check_deploy -q`: 53 tests OK.
+- `bash tests/check_ci.sh`: exit 0. Docker drill PASS for first upgrade (twelve legacy complete
+  sets plus an abandoned partial rotated to five), real install/update, corrupted staging and
+  active refresh blocking cutover, unhealthy-cutover rollback, explicit recovery, unrelated
+  sentinel unchanged, Compose/TLS/auth/sync-route security smoke checks, offline app tests and
+  packaged dry run (no SSH, environment read/upload or deployment).
+- `git diff --check`: clean. Log scan found no credential-like strings.
+- Security re-review of `prune_backups`: deletes only names from the validated inventory after a
+  full-batch content recheck; per-file `lstat` (regular, owner, single link, private mode) before
+  `unlink`; non-recursive `rmdir`; pending/unknown recovery sets skipped. No blocker found.
+- Not done (by scope): production access, commit, push, live deployment (Phase 10).
+
+#### Review Result (2026-12-12) — Done — Passed Review
+
+- Security: deletion limited to the validated inventory of app-owned private files; batch
+  recheck, per-file `lstat` owner/link/mode check, non-recursive `rmdir`; symlinks, traversal,
+  malformed IDs/records and unexpected files refused; pending cutover and ambiguous legacy sets
+  protected; work runs under the existing deployment lock and refresh gate; messages carry only
+  backup IDs/counts. No credible issue found.
+- Criteria: each is covered by a named host regression (16-update recurrence through real
+  `apply()`, 7/12 legacy upgrade, protection/recovery, failure sequencing, interruption and hard
+  process death, unsafe inventory, file added after validation, lock, secret-free cleanup error)
+  or the Docker drill seeded with 13 sets; all passed in the 2026-12-12 verification.
+- Scope: changes stay in `deploy/manage.py`, `deploy/ROLLOUT.md` and the two existing tests;
+  `deploy/data.py` and the release allowlist are unchanged. The `AGENTS.md` diff is an unrelated
+  owner rule change, not Phase 9 work.
+- Optional, non-blocking: `apply()` now requires the current app to pass the health check before
+  backup reconciliation. That stricter gate is used to settle legacy records safely, but a broken
+  live app can no longer be fixed by a forward update; use explicit recovery first. A cleanup
+  error after a healthy cutover reports failure although the new release is live (documented).
+
+### Phase 10: Release and verify retention on the production deployment paths
+
+**Status:** Not Started
+**Depends on:** Phase 9
+
+#### Goal
+
+The reviewed updater runs on the existing installation, rotates ordinary backups automatically
+and remains usable through both local and GitHub Actions deployment.
+
+#### Scope
+
+One explicitly owner-authorized release using an existing supported deployment path, private
+before/after inventory and evidence in this plan. No new deployment mechanism or separate backup job.
+The request to plan does not authorize running this phase or deleting more production backups now.
+
+#### Do Not Change
+
+Stock membership/data release, database schema, provider permissions, refresh schedules, server
+credentials, `ENABLE_AUTO_DEPLOY`, proxy, unrelated services or GitHub branch/environment controls.
+Do not trigger stock sync, unreviewed migration, global cleanup, commit or push.
+
+#### Reuse First
+
+The Phase 9-reviewed `deploy/update.sh`, existing guarded automatic/manual GitHub Actions workflow,
+backup/refresh locks, candidate tests, migration gate, health check, rollback and read-only inventory.
+
+#### Steps
+
+1. Confirm Phase 9 passed review and identify the exact reviewed candidate release/source. Confirm
+   which existing release path the owner authorizes; do not infer a production rollout from plan
+   approval. Preserve normal local/manual and verified-main CI eligibility and all server gates.
+2. Read-only preflight: current release/image, app health, complete/partial/protected backup
+   inventory, private ownership/modes, available capacity and unrelated service identities. If
+   history cannot be reconciled safely, preserve it and resolve the blocker rather than deleting
+   ambiguous sets. Do not perform another manual count-clearing cleanup as the rollout procedure.
+3. Deploy through the authorized existing path. The candidate updater must handle the existing
+   backups and perform rotation itself. Stop and use the existing recovery path on failure;
+   record failed stage/outcome honestly, without logging secret contents.
+4. Verify current release/image and health, expected retained/protected sets and snapshot integrity,
+   unchanged stock membership/schema and deployment-time data preservation under the existing
+   refresh gate. Crypto may resume its ordinary schedule after the gate releases.
+5. Confirm the other entrypoint still invokes the same reviewed updater using Phase 9's client/
+   integration evidence and a local `--dry-run` where applicable. A second production rollout
+   solely to demonstrate the other entrypoint is not required. Record the actual path exercised
+   and distinguish it from paths covered only by isolated tests.
+
+#### Acceptance Criteria
+
+- The authorized release succeeds without manual backup deletion; the app is healthy on the
+  reviewed candidate, and the fresh snapshot validates. Settled ordinary complete sets are the
+  newest five, plus explicitly enumerated protected extras; no routine ten-entry refusal remains.
+- Retained recovery material is usable, private, and correctly associated with its recorded
+  releases/images. Do not deliberately roll back or kill production just to test failure paths;
+  Phase 9's isolated evidence covers those cases.
+- Live stock membership/schema and provider environment remain unchanged by retention. Both data
+  sets and refresh metadata remain intact through deployment; there is no automatic stock sync
+  or disruption of the daily crypto scheduler, and unrelated services retain their identities.
+- Local/manual and automatic/manual GitHub Actions paths remain supported. Evidence identifies
+  the one actually exercised on production and the others verified by tests/dry run, without
+  claiming multiple live deployments occurred.
+- The plan records source/release identity, safe backup IDs/counts, validation results, health,
+  other-service comparison, actual release path and any unresolved protected material. No secrets,
+  invented test results or unsupported claim that all possible deployment failures are eliminated.
+
+#### Verification
+
+Use the passing Phase 9 full-check evidence, actual authorized updater/Actions result, app-scoped
+Docker inspection and read-only backup/database checks. Record before/after counts while respecting
+ongoing legitimate crypto refreshes. Run local dry run only with the reviewed source and normal
+safe test image; never launch another real deployment implicitly. `git diff --check` for evidence.
+
+#### Security Check
+
+Preserve strict SSH trust/authentication, private backup/environment permissions, protected recovery
+sets and all deployment gates. Scope inspection to this app and compare existing service identities;
+no credentials in logs, public maintenance route or destructive testing on the shared server.
+
+#### Planning Evidence for Phases 9–10 (2026-12-09)
+
+- Inspected updater/rollback/recovery, snapshot helpers, release allowlist, CI client, shell
+  entrypoints, deployment guide and existing host/Docker fixtures. Rechecked the active plan's
+  goals, constraints, phase boundaries, dependencies and acceptance criteria; explicitly scoped
+  superseded count/archive rules and preserved unfinished stock work and cleanup evidence.
+- Structural checks passed: one active plan, new phases Not Started, required phase sections,
+  existing referenced paths, valid dependency graph, and unchanged prior phase statuses.
+  `git diff --check` passed. No runtime tests or implementation results are claimed.
+- This task changes only the active plan, preserving existing uncommitted `AGENTS.md` and earlier
+  plan edits. No application/deployment code, provider requests, production access, deletion,
+  workflow dispatch, deployment, commit or push. Next implementation work is Phase 9.
