@@ -1809,7 +1809,7 @@ runs or pending stock evidence, the current criteria above win.
 
 ### Phase 7: Refresh README for the current placeholder dashboard
 
-**Status:** Ready for Review
+**Status:** Done — Passed Review
 **Depends on:** Phase 3c
 
 #### Goal
@@ -1920,9 +1920,19 @@ retain private data/provider-use guidance and flag the recorded Yahoo terms risk
   were not run for this documentation-only restructuring. No security issue identified;
   phase is **Ready for Review**. Later project work remains outside this follow-up.
 
+#### Review Result (2026-12-12) — Done — Passed Review
+
+- Re-checked the committed README: 9 standard sections; all 7 local links/anchors resolve; all 5
+  shell blocks pass `bash -n`; no license discussion; Yahoo terms risk and access controls kept.
+- Claims match code/config: up to 1,000 approved stocks across 23 quotas, unranked `quick`
+  placeholder, explicit `T212_ENVIRONMENT=demo`, approval before sync, manual stock sync,
+  seven-day staleness and the CI/CD triggers in `.github/workflows/ci-cd.yml`.
+- `AGENTS.md` README-format rule is present. No secrets or weakened security guidance.
+  No blocking issues.
+
 ### Phase 8: Remove incomplete backups blocking deployment
 
-**Status:** Ready for Review
+**Status:** Done — Passed Review
 **Depends on:** None
 
 #### Goal
@@ -2001,6 +2011,16 @@ retain complete snapshots/private permissions; no credential contents in output.
 - This follow-up changed instructions/plan only, preserving earlier cleanup evidence and
   all other phases' status. Inspected the instruction diff; `git diff --check` passed.
   No runtime tests, server operations or security-control changes; phase is **Ready for Review**.
+
+#### Review Result (2026-12-12) — Done — Passed Review
+
+- Reviewed from the recorded execution evidence; production was not accessed again for this
+  review. Evidence covers every criterion: only the three named incomplete sets deleted under
+  the deployment lock with strict SSH, seven complete sets with 42 unchanged file identities,
+  release `d812823415ae847a` byte-identical, app healthy, no credentials printed.
+- The durable-fix rule is present in the working-tree `AGENTS.md`, and the cleanup is labeled as
+  temporary. The permanent fix is Phase 9 (passed review); Phase 10 must still release it.
+  No blocking issues.
 
 ### Phase 9: Implement automatic backup retention for local and CI deployment
 
