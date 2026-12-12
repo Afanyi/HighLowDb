@@ -20,6 +20,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release
+import data as backup_data
 
 
 PROJECT = "allstocks-database"
@@ -226,9 +227,10 @@ def record_at(root):
 
 
 def validate_record(value):
-    if set(value) != {"release", "image"} or not re.fullmatch(r"[a-f0-9]{16}", value["release"]):
+    if (not isinstance(value, dict) or set(value) != {"release", "image"}
+            or not isinstance(value["release"], str) or not re.fullmatch(r"[a-f0-9]{16}", value["release"])):
         raise ValueError("Invalid installed release record")
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", value["image"]):
+    if not isinstance(value["image"], str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", value["image"]):
         raise ValueError("Invalid installed image identity")
     return value
 
@@ -285,12 +287,208 @@ def restore(root, recovery, timeout=60):
     write_private(root / "current.json", json.dumps(previous).encode())
 
 
+# Retention is shared by the local and CI updater. Only validated app-owned sets
+# are eligible; a pending cutover is recovery material, never count-based garbage.
+BACKUP_KEEP = 5
+BACKUP_ID = re.compile(r"[0-9]{8}T[0-9]{6}-[a-f0-9]{8}")
+BACKUP_FILES = {"environment", "recovery.json", "data.json", *backup_data.NAMES}
+BACKUP_NEXT = re.compile(r"(?:environment|recovery\.json|data\.json)\.next-[a-f0-9]{32}")
+BACKUP_SIDECARS = {name + suffix for name in backup_data.NAMES for suffix in ("-journal", "-wal", "-shm")}
+
+
+def private_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("Unsafe backup directory")
+
+
+def backup_name(name):
+    if not isinstance(name, str) or not BACKUP_ID.fullmatch(name):
+        raise ValueError("Invalid backup identity")
+    try:
+        datetime.strptime(name[:15], "%Y%m%dT%H%M%S")
+    except ValueError:
+        raise ValueError("Invalid backup timestamp") from None
+    return name
+
+
+def backup_json(path):
+    if private_backup_file(path).st_size > 1024 * 1024:
+        raise ValueError("Backup metadata too large")
+    payload = release.private_file(path, os.geteuid())
+    if len(payload) > 1024 * 1024:
+        raise ValueError("Backup metadata too large")
+    try:
+        return json.loads(payload)
+    except (ValueError, UnicodeError):
+        raise ValueError("Invalid backup metadata") from None
+
+
+def private_backup_file(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_mode & 0o077):
+        raise ValueError("Unsafe backup file")
+    return info
+
+
+def retention_state(ready=False, cutover=False, outcome="pending", retired=False):
+    return dict(version=1, snapshot_ready=ready, cutover=cutover, outcome=outcome, retired=retired)
+
+
+def validate_retention(state):
+    if (not isinstance(state, dict) or set(state) != set(retention_state())
+            or type(state["version"]) is not int or state["version"] != 1
+            or any(type(state[key]) is not bool for key in ("snapshot_ready", "cutover", "retired"))
+            or state["outcome"] not in ("pending", "deployed", "rolled_back", "aborted", "settled")
+            or (state["cutover"] and not state["snapshot_ready"])
+            or (state["outcome"] in ("deployed", "rolled_back") and not state["cutover"])
+            or (state["outcome"] in ("aborted", "settled") and state["cutover"])
+            or (state["retired"] and state["outcome"] == "pending")):
+        raise ValueError("Invalid backup lifecycle")
+
+
+def save_recovery(recovery):
+    validate_retention(recovery["retention"])
+    write_private(Path(recovery["backup"]) / "recovery.json", json.dumps(recovery).encode())
+
+
+def backup_inventory(root):
+    """Validate the entire tree before any pruning; never follow backup links."""
+    private_directory(root)
+    directory = root / "backups"
+    private_directory(directory)
+    entries = []
+    for path in sorted(directory.iterdir()):
+        backup_name(path.name)
+        private_directory(path)
+        files = set()
+        for child in path.iterdir():
+            name = child.name
+            if name not in BACKUP_FILES | BACKUP_SIDECARS and not BACKUP_NEXT.fullmatch(name):
+                raise ValueError("Unexpected backup file")
+            private_backup_file(child)
+            files.add(name)
+        if not files:
+            entries.append(dict(path=path, recovery=None, complete=False, files=files))
+            continue
+        if "recovery.json" not in files and all(BACKUP_NEXT.fullmatch(name) for name in files):
+            # A crash during the very first atomic metadata write cannot have
+            # reached snapshots/cutover. There is no environment/database here.
+            entries.append(dict(path=path, recovery=None, complete=False, files=files))
+            continue
+        if "recovery.json" not in files:
+            raise ValueError("Backup missing recovery metadata; inspect before updating")
+        record = backup_json(path / "recovery.json")
+        if (not isinstance(record, dict) or set(record) not in
+                ({"previous", "candidate", "backup"}, {"previous", "candidate", "backup", "retention"})
+                or record["backup"] != str(path)):
+            raise ValueError("Invalid backup recovery path or fields")
+        validate_record(record["previous"])
+        validate_record(record["candidate"])
+        state = record.get("retention")
+        if "retention" in record:
+            validate_retention(state)
+        retired = state is not None and state["retired"]
+        complete = False
+        if not retired and BACKUP_FILES <= files:
+            if files & BACKUP_SIDECARS:
+                raise ValueError("Complete snapshot has unexpected SQLite sidecars")
+            try:
+                described = {name: backup_data.describe(path / name) for name in backup_data.NAMES}
+                actual = json.loads(json.dumps(described))
+                if actual != backup_json(path / "data.json"):
+                    raise ValueError("Snapshot report mismatch")
+            except Exception:
+                raise ValueError("Backup snapshot integrity/report check failed") from None
+            complete = state is None or state["snapshot_ready"]
+        if state and state["snapshot_ready"] and not complete and not retired:
+            raise ValueError("Verified backup is incomplete; preserve for investigation")
+        entries.append(dict(path=path, recovery=record, complete=complete, files=files))
+    return entries
+
+
+def reconcile_backups(root, current):
+    """Called under deployment+refresh locks with a verified current app."""
+    entries = backup_inventory(root)
+    # A healthy current image at the newest legacy checkpoint settles older
+    # attempts. A later unknown attempt is deliberately not guessed away.
+    checkpoints = [e["path"].name for e in entries if e["complete"] and e["recovery"]
+                   and e["recovery"]["candidate"] == current
+                   and ("retention" not in e["recovery"]
+                        or e["recovery"]["retention"]["outcome"] == "deployed")]
+    checkpoint = max(checkpoints, default="")
+    updates = []
+    for entry in entries:
+        recovery = entry["recovery"]
+        if recovery is None:
+            continue
+        state = recovery.get("retention")
+        if state is None:
+            if entry["path"].name > checkpoint:
+                raise ValueError("Legacy recovery state is ambiguous; inspect or recover before updating")
+            state = retention_state(ready=entry["complete"], outcome="settled")
+        elif state["outcome"] == "pending":
+            if state["cutover"]:
+                raise ValueError("Unresolved cutover backup " + entry["path"].name + "; run explicit recovery")
+            state = dict(state, outcome="aborted")
+        updates.append((recovery, state))
+    # No record changes until every set has been validated and reconciled.
+    for recovery, state in updates:
+        if recovery.get("retention") != state:
+            recovery["retention"] = state
+            save_recovery(recovery)
+    for entry in entries:
+        for name in entry["files"]:
+            if BACKUP_NEXT.fullmatch(name):
+                (entry["path"] / name).unlink()
+    prune_backups(root, rotate=False)
+
+
+def prune_backups(root, rotate=True, active=None):
+    """Retire a validated batch, then unlink known files with metadata last."""
+    entries = backup_inventory(root)
+    complete = [entry for entry in entries if entry["complete"]]
+    keep = {entry["path"] for entry in complete[-BACKUP_KEEP:]}
+    targets = []
+    for entry in entries:
+        record = entry["recovery"]
+        state = record.get("retention") if record else None
+        if entry["path"] == active or (record and (state is None or state["outcome"] == "pending")):
+            continue
+        if (record is None or state["retired"] or not entry["complete"]
+                or (rotate and entry["path"] not in keep)):
+            targets.append(entry)
+    # Durable retirement plus metadata-last removal makes interrupted deletion
+    # resumable. No arbitrary recursive removal, and no new backup is needed to
+    # resume a batch that was already safely retired.
+    for entry in targets:
+        if entry["recovery"]:
+            entry["recovery"]["retention"]["retired"] = True
+            save_recovery(entry["recovery"])
+    for entry in targets:
+        if {child.name for child in entry["path"].iterdir()} != entry["files"]:
+            raise ValueError("Backup contents changed during retirement; inspect before retrying")
+    for entry in targets:
+        path = entry["path"]
+        for name in sorted(entry["files"], key=lambda name: (name == "recovery.json", name)):
+            child = path / name
+            private_backup_file(child)
+            child.unlink()
+        path.rmdir()
+        print("Removed retired backup " + path.name, flush=True)
+    removed = {entry["path"] for entry in targets}
+    remaining = [entry for entry in entries if entry["path"] not in removed]
+    protected = sum(bool(e["recovery"] and ("retention" not in e["recovery"]
+                    or e["recovery"]["retention"]["outcome"] == "pending")) for e in remaining)
+    kept = sum(entry["complete"] for entry in remaining)
+    print(f"Backup retention: complete={kept}, protected={protected}, removed={len(targets)}", flush=True)
+
+
 def apply(root, stage, setup=False, drain_timeout=300, health_timeout=60):
     # Server CLI supplies fixed trusted root/stage paths, not user shell expressions.
     with locked(root.parent / ".allstocksDatabase.deploy.lock", create=True):
         preflight(root, setup)
-        if root.exists() and len(list((root / "backups").glob("*"))) >= 10:
-            raise ValueError("Ten retained backups reached; inspect and archive old app-only backups first")
         manifest = json.loads(release.private_file(stage / "manifest.json"))
         release.validate_manifest(manifest)
         code = stage / "code"
@@ -340,34 +538,58 @@ def apply(root, stage, setup=False, drain_timeout=300, health_timeout=60):
             # Same inode/protocol as refresh.deployment_guard, held by this process.
             with locked(gate, drain_timeout, owner=10001):
                 if previous:
+                    healthy(root, previous, health_timeout)
+                    reconcile_backups(root, previous)
+                if previous:
                     backup = root / "backups" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8])
                     backup.mkdir(mode=0o700)
+                    recovery = {"previous": previous, "candidate": candidate, "backup": str(backup),
+                                "retention": retention_state()}
+                    save_recovery(recovery)
                     write_private(backup / "environment", release.private_file(root / ".env"))
-                    recovery = {"previous": previous, "candidate": candidate, "backup": str(backup)}
-                    write_private(backup / "recovery.json", json.dumps(recovery).encode())
                     report = data_operation(installed, previous["image"], "backup", backup)
                     write_private(backup / "data.json", report.encode())
-                    data_operation(installed, candidate["image"], "check", backup)
-                    # Test the actual rollback image against copies of the same data.
+                    # Readiness means a verified snapshot usable by the old image,
+                    # independently of whether a candidate migration is accepted.
                     data_operation(root / "releases" / previous["release"], previous["image"], "check", backup)
+                    recovery["retention"]["snapshot_ready"] = True
+                    save_recovery(recovery)
+                    data_operation(installed, candidate["image"], "check", backup)
+                    prune_backups(root, active=backup)
                     print("Verified private snapshots and rollback image: " + backup.name, flush=True)
                 try:
+                    if recovery:
+                        recovery["retention"]["cutover"] = True
+                        save_recovery(recovery)
                     if previous and environment_file != root / ".env":
                         write_private(root / ".env", release.private_file(environment_file))
                     cutover = True
                     compose(root, candidate, "up", "-d", "--no-build", "--pull", "never", "app")
                     healthy(root, candidate, health_timeout)
                     write_private(root / "current.json", json.dumps(candidate).encode())
+                    if recovery:
+                        recovery["retention"]["outcome"] = "deployed"
+                        save_recovery(recovery)
                 except BaseException:
                     if previous:
                         try:
                             restore(root, recovery, health_timeout)
+                            recovery["retention"]["outcome"] = "rolled_back"
+                            save_recovery(recovery)
                         except Exception:
                             raise RuntimeError("Cutover and rollback failed; inspect app and retained recovery record") from None
                     else:
                         compose(root, candidate, "rm", "-s", "-f", "app")
                     raise
+                if recovery:
+                    prune_backups(root)
         except BaseException:
+            if recovery and not recovery["retention"]["cutover"]:
+                recovery["retention"]["outcome"] = "aborted"
+                save_recovery(recovery)
+                prune_backups(root, rotate=recovery["retention"]["snapshot_ready"])
+            elif recovery and recovery["retention"]["outcome"] == "rolled_back":
+                prune_backups(root)
             if setup:
                 # Only this attempt's fresh private installation is removable.
                 # Failed cutover removed its container before releasing the gate.
@@ -380,14 +602,19 @@ def apply(root, stage, setup=False, drain_timeout=300, health_timeout=60):
 
 
 def recover(root, name):
-    if not re.fullmatch(r"\d{8}T\d{6}-[a-f0-9]{8}", name):
-        raise ValueError("Invalid backup identity")
+    backup_name(name)
     with locked(root.parent / ".allstocksDatabase.deploy.lock", create=True):
         preflight(root, False)
         backup = root / "backups" / name
-        if backup.is_symlink():
-            raise ValueError("Unsafe recovery directory")
-        recovery = json.loads(release.private_file(backup / "recovery.json"))
+        entries = backup_inventory(root)
+        selected = next((e for e in entries if e["path"] == backup), None)
+        if not selected or not selected["complete"]:
+            raise ValueError("Recovery requires a complete validated backup")
+        recovery = selected["recovery"]
+        pending = [e for e in entries if e["recovery"] and e["recovery"].get("retention", {}).get("outcome") == "pending"
+                   and e["recovery"]["retention"]["cutover"] and e["path"] != backup]
+        if pending:
+            raise ValueError("Recover unresolved backup " + pending[0]["path"].name + " first")
         if recovery["backup"] != str(backup):
             raise ValueError("Recovery path mismatch")
         previous = validate_record(recovery["previous"])
@@ -396,11 +623,13 @@ def recover(root, name):
         if inspect_app(allow_stopped=True)["Image"] not in {previous["image"], candidate["image"], current["image"]}:
             raise ValueError("Unknown running image; inspect before recovering")
         with locked(volume_path() / "trading212_stocks.db.refresh.gate.lock", 300, owner=10001):
-            with tempfile.TemporaryDirectory(prefix="recover-check-", dir=root / "backups") as temporary:
+            with tempfile.TemporaryDirectory(prefix="recover-check-", dir=root) as temporary:
                 snapshot = Path(temporary)
                 data_operation(root / "releases" / current["release"], current["image"], "backup", snapshot)
                 data_operation(root / "releases" / previous["release"], previous["image"], "check", snapshot)
                 restore(root, recovery)
+                recovery["retention"] = retention_state(ready=True, cutover=True, outcome="rolled_back")
+                save_recovery(recovery)
 
 
 def local(args):

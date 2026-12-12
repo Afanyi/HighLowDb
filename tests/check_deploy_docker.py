@@ -89,11 +89,33 @@ for name,table in [('DB_PATH','stocks'),('CRYPTO_DB_PATH','crypto')]:
         conn.execute('INSERT INTO '+table+" (ticker,name,status_tag,last_updated) VALUES ('FIXTURE','Deployment fixture','ACTIVE',datetime('now'))")
 """
         manage.docker("exec", first_id, "python", "-c", seed)
+        # First-upgrade regression: real consistent legacy snapshots, already
+        # beyond the former ten-directory gate, plus an abandoned partial set.
+        template = directory / "legacy-template"
+        template.mkdir(mode=0o700)
+        report = manage.data_operation(root / "releases" / manifest["release"], first_image, "backup", template)
+        manage.write_private(template / "data.json", report.encode())
+        manage.write_private(template / "environment", first_environment)
+        first_record = {"release": manifest["release"], "image": first_image}
+        for n in range(13):
+            backup = root / "backups" / f"20000101T0000{n:02d}-{n:08x}"
+            if n:
+                shutil.copytree(template, backup)
+            else:
+                backup.mkdir(mode=0o700)
+                manage.write_private(backup / "environment", first_environment)
+            manage.write_private(backup / "recovery.json", json.dumps({
+                "previous": first_record, "candidate": first_record, "backup": str(backup)
+            }).encode())
+        assert len(list((root / "backups").iterdir())) == 13
         second, _ = stage("second")
         manage.apply(root, second, health_timeout=15)
         second_id, second_image, second_environment = snapshot()
         assert first_id != second_id and first_image != second_image
         assert first_environment == second_environment
+        assert len(list((root / "backups").iterdir())) == manage.BACKUP_KEEP
+        assert all(entry["complete"] for entry in manage.backup_inventory(root))
+        print("PASS: first upgrade rotates twelve complete legacy backups and removes the abandoned partial set.", flush=True)
         print("PASS: real initial installation and update; stable volume and unchanged environment.", flush=True)
 
         # A corrupted staged source cannot reach building/cutover.
@@ -150,7 +172,7 @@ for name,table in [('DB_PATH','stocks'),('CRYPTO_DB_PATH','crypto')]:
 for mode in ('stocks','crypto'):
     assert not refresh.status(os.environ['DB_PATH'],mode)['paused']
 """)
-        assert len(list((root / "backups").glob("*/recovery.json"))) == 2
+        assert len(list((root / "backups").glob("*/recovery.json"))) == manage.BACKUP_KEEP
         print("PASS: unhealthy cutover restores previous image/environment; both databases and schedules survive.", flush=True)
         first_backup = sorted((root / "backups").iterdir())[0]
         manage.recover(root, first_backup.name)

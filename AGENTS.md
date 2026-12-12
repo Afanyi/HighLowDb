@@ -7,6 +7,17 @@ These rules apply to Claude Code, OpenCode, Codex and any other coding agent in 
 - Always use the `planning-phases` skill by default to plan, execute and review work.
 - If the skill cannot be loaded, stop and tell the user. Do not continue with a substitute process.
 
+## Durable fixes
+
+- When suggesting, planning or implementing a fix, identify the root cause and whether normal
+  future use will trigger the same failure again. Prefer the simplest safe solution that prevents
+  recurrence, including repeated runs, accumulated state and relevant failure/recovery paths.
+- Do not present one-time cleanup, manual retries, raised limits or bypassed checks as a complete
+  fix when the underlying cause remains. Preserve security, data integrity and recovery safeguards.
+- If immediate recovery needs a temporary workaround, label it clearly, explain why the issue
+  can recur and record the durable follow-up in the active plan. Do not claim prevention is done
+  until the permanent behavior is implemented and appropriately verified.
+
 ## README format
 
 - Write `README.md` in a conventional open-source project format for new users and contributors.

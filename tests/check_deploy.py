@@ -669,5 +669,452 @@ class TestCiDeployment(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class TestBackupRetention(unittest.TestCase):
+    """Real files/SQLite/locks and apply flow; only host/Docker operations are faked."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.tmp / 'installation'
+        self.root.mkdir(mode=0o700)
+        for name in ('backups', 'releases', 'live'):
+            (self.root / name).mkdir(mode=0o700)
+        self.live = self.root / 'live'
+        for name in data.NAMES:
+            with closing(sqlite3.connect(self.live / name)) as conn, conn:
+                conn.execute('CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT)')
+                conn.execute("INSERT INTO sample VALUES (1, 'preserved')")
+        self.environment = b'T212_API_KEY=private-retention-fixture\n'
+        manage.write_private(self.root / '.env', self.environment)
+        self.initial = {'release': '1' * 16, 'image': 'sha256:' + '1' * 64}
+        self.running = dict(self.initial)
+        (self.root / 'releases' / self.initial['release']).mkdir()
+        self.save_current(self.initial)
+        (self.live / 'trading212_stocks.db.refresh.gate.lock').touch(mode=0o600)
+        original_lock = manage.locked
+        from contextlib import contextmanager
+        @contextmanager
+        def fixture_lock(path, timeout=0, owner=None, create=False):
+            with original_lock(path, timeout, os.geteuid() if owner == 10001 else owner, create):
+                yield
+        self.enterContext(patch.object(manage, 'locked', fixture_lock))
+        self.enterContext(patch.object(manage, 'preflight'))
+        self.enterContext(patch.object(manage, 'volume_path', return_value=self.live))
+        self.enterContext(patch.object(manage, 'validate_environment', return_value={}))
+        self.enterContext(patch.object(manage, 'image_tests'))
+        self.enterContext(patch.object(manage, 'inspect_app', side_effect=self.inspect))
+        self.enterContext(patch.object(manage, 'docker', side_effect=self.docker))
+        self.enterContext(patch.object(manage, 'compose', side_effect=self.compose))
+        self.enterContext(patch.object(manage, 'healthy', side_effect=self.healthy))
+        self.enterContext(patch.object(manage, 'data_operation', side_effect=self.operation))
+        self.enterContext(patch.object(data, 'initialize'))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.candidate = None
+        self.sequence = 0
+
+    def save_current(self, record):
+        manage.write_private(self.root / 'current.json', json.dumps(record).encode())
+
+    def inspect(self, **kwargs):
+        return {'Image': self.running['image'], 'Id': 'fixture',
+                'State': {'Running': True, 'Health': {'Status': 'healthy'}}}
+
+    def docker(self, *args, **kwargs):
+        if args[0] == 'build':
+            name = args[2].split(':')[-1]
+            self.candidate = {'release': name, 'image': 'sha256:' + release.digest(name.encode())}
+        if args[:2] == ('image', 'inspect'):
+            return self.candidate['image']
+        return ''
+
+    def compose(self, root, record, *args):
+        self.running = dict(record)
+        return ''
+
+    def healthy(self, root, record, timeout=60):
+        if self.running != record:
+            raise RuntimeError('Fixture health failure')
+
+    def operation(self, code, image, operation, backup=None, cfg=None):
+        if operation == 'backup':
+            return json.dumps(data.backup(self.live, backup))
+        if operation == 'check':
+            return json.dumps(data.check(backup))
+        return ''
+
+    def stage(self):
+        self.sequence += 1
+        source = self.tmp / f'source-{self.sequence}'
+        for name in release.FILES:
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, path)
+        with (source / 'README.md').open('a') as stream:
+            stream.write(f'\nFixture release {self.sequence}\n')
+        stage = self.tmp / f'stage-{self.sequence}'
+        release.prepare(source, stage)
+        return stage
+
+    def names(self):
+        return sorted(p.name for p in (self.root / 'backups').iterdir())
+
+    def fixture_backup(self, index, complete=True, lifecycle=None, candidate=None):
+        path = self.root / 'backups' / f'20260101T{index:06d}-{index:08x}'
+        path.mkdir(mode=0o700)
+        record = {'previous': self.initial, 'candidate': candidate or self.initial, 'backup': str(path)}
+        if lifecycle is not None:
+            record['retention'] = lifecycle
+        manage.write_private(path / 'recovery.json', json.dumps(record).encode())
+        manage.write_private(path / 'environment', self.environment)
+        if complete:
+            manage.write_private(path / 'data.json', json.dumps(data.backup(self.live, path)).encode())
+        return path
+
+    def fingerprint(self, path):
+        return {p.name: p.read_bytes() for p in path.iterdir() if p.is_file()}
+
+    def test_sixteen_updates_rotate_without_manual_cleanup(self):
+        original = {name: (self.live / name).read_bytes() for name in data.NAMES}
+        created = []
+        for n in range(16):
+            before = set(self.names())
+            manage.apply(self.root, self.stage())
+            after = self.names()
+            created.extend(sorted(set(after) - before))
+            self.assertEqual(after, sorted(created)[-5:])
+            self.assertEqual(len(after), min(n + 1, 5))
+            for name in after:
+                path = self.root / 'backups' / name
+                self.assertEqual(json.loads((path / 'data.json').read_text()),
+                                 json.loads(json.dumps({key: data.describe(path / key) for key in data.NAMES})))
+        self.assertEqual({name: (self.live / name).read_bytes() for name in data.NAMES}, original)
+        self.assertEqual((self.root / '.env').read_bytes(), self.environment)
+
+    def test_first_upgrade_rotates_seven_and_twelve_legacy_sets_with_partials(self):
+        for count in (7, 12):
+            with self.subTest(count=count):
+                for path in (self.root / 'backups').iterdir():
+                    shutil.rmtree(path)
+                self.running = dict(self.initial)
+                self.save_current(self.initial)
+                self.fixture_backup(0, complete=False)
+                sets = [self.fixture_backup(n + 1) for n in range(count)]
+                retained = {p.name: self.fingerprint(p) for p in sets[-4:]}
+                manage.apply(self.root, self.stage())
+                self.assertEqual(len(self.names()), 5)
+                for name, files in retained.items():
+                    after = self.fingerprint(self.root / 'backups' / name)
+                    for key in files.keys() - {'recovery.json'}:
+                        self.assertEqual(after[key], files[key])
+                self.assertFalse((self.root / 'backups' / '20260101T000000-00000000').exists())
+
+
+    def test_unresolved_cutover_is_protected_and_recovery_unblocks_update(self):
+        pending = self.fixture_backup(1, lifecycle=manage.retention_state(True, True))
+        for n in range(2, 8):
+            self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled'))
+        before = self.fingerprint(pending)
+        manage.prune_backups(self.root)
+        self.assertTrue(pending.exists())
+        self.assertEqual(len(self.names()), 6)
+        self.assertEqual(self.fingerprint(pending), before)
+        other = self.root / 'backups' / self.names()[-1]
+        with self.assertRaisesRegex(ValueError, 'Recover unresolved backup'):
+            manage.recover(self.root, other.name)
+        with self.assertRaisesRegex(ValueError, 'Unresolved cutover'):
+            manage.apply(self.root, self.stage())
+        self.assertEqual(len(self.names()), 6)
+        with patch.object(manage, 'restore', side_effect=RuntimeError('fixture recovery failure')):
+            with self.assertRaises(RuntimeError):
+                manage.recover(self.root, pending.name)
+        self.assertEqual(json.loads((pending / 'recovery.json').read_text())['retention']['outcome'], 'pending')
+        manage.recover(self.root, pending.name)
+        self.assertEqual(json.loads((pending / 'recovery.json').read_text())['retention']['outcome'], 'rolled_back')
+        manage.apply(self.root, self.stage())
+        self.assertEqual(len(self.names()), 5)
+
+    def test_legacy_recovery_and_optional_metadata_preserve_old_restore_contract(self):
+        legacy = self.fixture_backup(1)
+        manage.recover(self.root, legacy.name)
+        record = json.loads((legacy / 'recovery.json').read_text())
+        self.assertIn('retention', record)
+        old_fields = {key: record[key] for key in ('previous', 'candidate', 'backup')}
+        # restore's old three-field contract still works with a retained record.
+        manage.restore(self.root, old_fields)
+        self.assertEqual(self.running, self.initial)
+        self.assertEqual((self.root / '.env').read_bytes(), self.environment)
+        manage.apply(self.root, self.stage())
+
+    def test_later_ambiguous_legacy_attempt_is_preserved(self):
+        self.fixture_backup(1)
+        unknown = self.fixture_backup(2, complete=False, candidate={'release': '2' * 16, 'image': 'sha256:' + '2' * 64})
+        before = self.fingerprint(unknown)
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            manage.apply(self.root, self.stage())
+        self.assertEqual(self.fingerprint(unknown), before)
+        self.assertEqual(self.running, self.initial)
+
+    def test_partial_failures_and_rejected_candidates_do_not_accumulate(self):
+        for n in range(5):
+            self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled'))
+        original = {name: (self.live / name).read_bytes() for name in data.NAMES}
+        original_operation = self.operation
+        for failure in ('snapshot', 'rollback-check', 'candidate-check'):
+            for attempt in range(12):
+                with self.subTest(failure=failure, attempt=attempt):
+                    def operation(code, image, kind, backup=None, cfg=None):
+                        if failure == 'snapshot' and kind == 'backup':
+                            # Realistic interrupted partial database output.
+                            shutil.copyfile(self.live / data.NAMES[0], backup / data.NAMES[0])
+                            (backup / data.NAMES[0]).chmod(0o600)
+                            raise RuntimeError('fixture snapshot error')
+                        if kind == 'check' and ((failure == 'rollback-check' and image == self.running['image'])
+                                               or (failure == 'candidate-check' and image != self.running['image'])):
+                            raise RuntimeError('fixture compatibility rejection')
+                        return original_operation(code, image, kind, backup, cfg)
+                    with patch.object(manage, 'data_operation', side_effect=operation), self.assertRaises(RuntimeError):
+                        manage.apply(self.root, self.stage())
+                    self.assertEqual(len(self.names()), 5)
+                    self.assertEqual(self.running, self.initial)
+                    self.assertEqual((self.root / '.env').read_bytes(), self.environment)
+                    self.assertEqual(json.loads((self.root / 'current.json').read_text()), self.initial)
+        self.assertEqual({name: (self.live / name).read_bytes() for name in data.NAMES}, original)
+
+    def test_build_and_test_failures_leave_backups_and_live_state_untouched(self):
+        backup = self.fixture_backup(1)
+        before = self.fingerprint(backup)
+        for method in ('docker', 'image_tests'):
+            with self.subTest(method=method):
+                stage = self.stage()
+                with patch.object(manage, method, side_effect=RuntimeError('fixture failure')), self.assertRaises(RuntimeError):
+                    manage.apply(self.root, stage)
+                self.assertEqual(self.fingerprint(backup), before)
+                self.assertEqual(self.running, self.initial)
+
+    def test_failed_cutover_records_rollback_and_failed_rollback_stays_pending(self):
+        original_healthy = self.healthy
+        def candidate_unhealthy(root, record, timeout=60):
+            if record != self.initial:
+                raise RuntimeError('fixture candidate unhealthy')
+            return original_healthy(root, record, timeout)
+        with patch.object(manage, 'healthy', side_effect=candidate_unhealthy), self.assertRaises(RuntimeError):
+            manage.apply(self.root, self.stage())
+        backup = self.root / 'backups' / self.names()[0]
+        self.assertEqual(json.loads((backup / 'recovery.json').read_text())['retention']['outcome'], 'rolled_back')
+        self.assertEqual(self.running, self.initial)
+        with patch.object(manage, 'healthy', side_effect=candidate_unhealthy), \
+                patch.object(manage, 'restore', side_effect=RuntimeError('fixture rollback failed')), self.assertRaisesRegex(RuntimeError, 'rollback failed'):
+            manage.apply(self.root, self.stage())
+        states = [json.loads((self.root / 'backups' / name / 'recovery.json').read_text())['retention'] for name in self.names()]
+        self.assertTrue(any(s['outcome'] == 'pending' and s['cutover'] for s in states))
+
+    def test_unsafe_inventory_never_deletes_an_earlier_eligible_set(self):
+        sentinel = self.tmp / 'outside'
+        sentinel.write_bytes(b'outside sentinel')
+        sentinel.chmod(0o600)
+        for damage in ('symlink', 'hardlink', 'shared', 'owner', 'special', 'unknown', 'escape',
+                       'corrupt', 'report', 'malformed', 'version', 'null-state', 'directory-link', 'root-link'):
+            with self.subTest(damage=damage):
+                for p in (self.root / 'backups').iterdir():
+                    if p.is_symlink():
+                        p.unlink()
+                    else:
+                        shutil.rmtree(p)
+                paths = [self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled')) for n in range(6)]
+                target = paths[-1]
+                victim = target / 'environment'
+                owner_patch = None
+                if damage == 'symlink':
+                    victim.unlink(); victim.symlink_to(sentinel)
+                elif damage == 'hardlink':
+                    victim.unlink(); os.link(sentinel, victim)
+                elif damage == 'shared':
+                    victim.chmod(0o644)
+                elif damage == 'owner':
+                    original_stat = Path.lstat
+                    def wrong_owner(path, *args, **kwargs):
+                        result = original_stat(path, *args, **kwargs)
+                        if path == victim:
+                            values = list(result); values[4] = result.st_uid + 1
+                            return os.stat_result(values)
+                        return result
+                    owner_patch = patch.object(Path, 'lstat', wrong_owner)
+                elif damage == 'special':
+                    victim.unlink(); os.mkfifo(victim, 0o600)
+                elif damage == 'unknown':
+                    (target / 'unexpected').write_text('preserve')
+                elif damage == 'escape':
+                    record = json.loads((target / 'recovery.json').read_text()); record['backup'] = str(self.tmp)
+                    manage.write_private(target / 'recovery.json', json.dumps(record).encode())
+                elif damage == 'corrupt':
+                    (target / data.NAMES[0]).write_bytes(b'not SQLite')
+                elif damage == 'report':
+                    manage.write_private(target / 'data.json', b'{}')
+                elif damage == 'malformed':
+                    target.rename(target.with_name('20261399T000000-ffffffff'))
+                elif damage in ('version', 'null-state'):
+                    record = json.loads((target / 'recovery.json').read_text())
+                    if damage == 'version':
+                        record['retention']['version'] = 999
+                    else:
+                        record['retention'] = None
+                    manage.write_private(target / 'recovery.json', json.dumps(record).encode())
+                elif damage == 'directory-link':
+                    shutil.rmtree(target); target.symlink_to(self.tmp, target_is_directory=True)
+                elif damage == 'root-link':
+                    directory = self.root / 'backups'
+                    moved = self.root / 'held-backups'; directory.rename(moved)
+                    directory.symlink_to(moved, target_is_directory=True)
+                before = self.fingerprint(paths[0])
+                with self.assertRaises((ValueError, OSError)):
+                    if owner_patch:
+                        with owner_patch:
+                            manage.prune_backups(self.root)
+                    else:
+                        manage.prune_backups(self.root)
+                self.assertEqual(self.fingerprint(paths[0]), before)
+                self.assertEqual(sentinel.read_bytes(), b'outside sentinel')
+                if damage == 'root-link':
+                    directory.unlink(); moved.rename(directory)
+        self.assertEqual(len(self.names()), 6)
+
+    def test_interrupted_retired_deletion_and_atomic_write_leftovers_resume(self):
+        paths = [self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled')) for n in range(7)]
+        original_unlink = Path.unlink
+        removed = []
+        def interrupt(path, *args, **kwargs):
+            result = original_unlink(path, *args, **kwargs)
+            if path.parent == paths[0]:
+                removed.append(path.name)
+                raise OSError('fixture deletion interrupted')
+            return result
+        with patch.object(Path, 'unlink', interrupt), self.assertRaises(OSError):
+            manage.prune_backups(self.root)
+        self.assertTrue(removed)
+        self.assertTrue(json.loads((paths[0] / 'recovery.json').read_text())['retention']['retired'])
+        manage.prune_backups(self.root)
+        self.assertEqual(self.names(), [p.name for p in paths[-5:]])
+        survivor = paths[-1]
+        temporary = survivor / ('recovery.json.next-' + 'a' * 32)
+        temporary.write_bytes(b'interrupted JSON'); temporary.chmod(0o600)
+        manage.apply(self.root, self.stage())
+        self.assertFalse(temporary.exists())
+        # Empty directories after metadata-last unlink are also restart-safe.
+        empty = self.root / 'backups' / '20260101T000010-ffffffff'
+        empty.mkdir(mode=0o700)
+        manage.apply(self.root, self.stage())
+        self.assertFalse(empty.exists())
+        atomic_only = self.root / 'backups' / '20260101T000011-ffffffff'
+        atomic_only.mkdir(mode=0o700)
+        leftover = atomic_only / ('recovery.json.next-' + 'b' * 32)
+        leftover.write_bytes(b'killed before first publish'); leftover.chmod(0o600)
+        manage.apply(self.root, self.stage())
+        self.assertFalse(atomic_only.exists())
+
+    def test_existing_deployment_lock_prevents_retention_and_recovery(self):
+        paths = [self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled')) for n in range(7)]
+        before = {p.name: self.fingerprint(p) for p in paths}
+        stage = self.stage()
+        with manage.locked(self.root.parent / '.allstocksDatabase.deploy.lock', create=True):
+            with self.assertRaises(TimeoutError):
+                manage.apply(self.root, stage)
+            with self.assertRaises(TimeoutError):
+                manage.recover(self.root, paths[-1].name)
+        self.assertEqual({p.name: self.fingerprint(p) for p in paths}, before)
+
+    def test_cleanup_error_prevents_cutover_and_does_not_log_credentials(self):
+        for n in range(7):
+            self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled'))
+        stage = self.stage()
+        original_unlink = Path.unlink
+        def refuse(path, *args, **kwargs):
+            if path.parent.parent == self.root / 'backups':
+                raise PermissionError('fixture unlink denied')
+            return original_unlink(path, *args, **kwargs)
+        captured = io.StringIO()
+        with redirect_stdout(captured), patch.object(Path, 'unlink', refuse), self.assertRaises(PermissionError):
+            manage.apply(self.root, stage)
+        self.assertEqual(self.running, self.initial)
+        self.assertNotIn(self.environment.decode().strip().split('=')[1], captured.getvalue())
+        manage.apply(self.root, self.stage())
+        self.assertEqual(len(self.names()), 5)
+
+    def test_file_added_after_validation_is_preserved(self):
+        paths = [self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled')) for n in range(7)]
+        unexpected = paths[0] / 'operator-added-file'
+        original_save = manage.save_recovery
+        def inject(record):
+            original_save(record)
+            if record['retention']['retired'] and Path(record['backup']) == paths[0]:
+                unexpected.write_bytes(b'preserve this unexpected file')
+                unexpected.chmod(0o600)
+        with patch.object(manage, 'save_recovery', side_effect=inject), self.assertRaises((ValueError, OSError)):
+            manage.prune_backups(self.root)
+        self.assertEqual(unexpected.read_bytes(), b'preserve this unexpected file')
+
+    @unittest.skipUnless(hasattr(os, 'fork'), 'process-death checks require POSIX')
+    def test_hard_process_death_reconciles_precutover_and_protects_cutover(self):
+        for point in ('snapshot', 'snapshot-written', 'ready', 'intent', 'current', 'delete'):
+            with self.subTest(point=point):
+                for p in (self.root / 'backups').iterdir():
+                    shutil.rmtree(p)
+                self.running = dict(self.initial); self.save_current(self.initial)
+                if point == 'delete':
+                    for n in range(7):
+                        self.fixture_backup(n, lifecycle=manage.retention_state(True, False, 'settled'))
+                stage = self.stage()
+                pid = os.fork()
+                if pid == 0:
+                    original_save = manage.save_recovery
+                    original_write = manage.write_private
+                    original_operation = self.operation
+                    original_unlink = Path.unlink
+                    def save(record):
+                        original_save(record)
+                        state = record['retention']
+                        if ((point == 'ready' and state['snapshot_ready'] and not state['cutover'])
+                                or (point == 'intent' and state['cutover'])):
+                            os._exit(91)
+                    def write(path, payload):
+                        original_write(path, payload)
+                        if point == 'current' and path == self.root / 'current.json':
+                            os._exit(91)
+                    def operation(code, image, kind, backup=None, cfg=None):
+                        if point == 'snapshot' and kind == 'backup':
+                            shutil.copyfile(self.live / data.NAMES[0], backup / data.NAMES[0])
+                            (backup / data.NAMES[0]).chmod(0o600)
+                            os._exit(91)
+                        result = original_operation(code, image, kind, backup, cfg)
+                        if point == 'snapshot-written' and kind == 'check':
+                            os._exit(91)
+                        return result
+                    def unlink(path, *args, **kwargs):
+                        result = original_unlink(path, *args, **kwargs)
+                        if point == 'delete' and path.parent.parent == self.root / 'backups':
+                            os._exit(91)
+                        return result
+                    try:
+                        with patch.object(manage, 'save_recovery', side_effect=save), \
+                                patch.object(manage, 'write_private', side_effect=write), \
+                                patch.object(manage, 'data_operation', side_effect=operation), \
+                                patch.object(Path, 'unlink', unlink):
+                            manage.apply(self.root, stage)
+                    except BaseException:
+                        os._exit(92)
+                    os._exit(93)
+                _, status = os.waitpid(pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 91)
+                if point == 'current':
+                    self.running = json.loads((self.root / 'current.json').read_text())
+                if point in ('intent', 'current'):
+                    backup = self.names()[0]
+                    with self.assertRaisesRegex(ValueError, 'Unresolved cutover'):
+                        manage.apply(self.root, self.stage())
+                    self.assertEqual(self.names(), [backup])
+                    manage.recover(self.root, backup)
+                manage.apply(self.root, self.stage())
+                self.assertTrue(self.names())
+                self.assertLessEqual(len(self.names()), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -130,8 +130,36 @@ HTTP, both data files and refresh status must be readable while the gate is held
 On failure, the previous image/environment is restored and verified before the
 lock releases. Rollback restores code/config, never an old database over newer
 market data. A failed rollback returns nonzero and retains recovery files for
-inspection. Backups remain private; after ten snapshots, archive app-only old
-snapshots before updating again. No global prune or unrelated cleanup runs.
+inspection. Backups remain private. Local/manual updates and automatic/manual GitHub Actions
+deployments use the same updater retention policy: keep the newest five verified complete backup
+sets, plus any protected material needed for an unresolved cutover or recovery. There is no
+ten-directory refusal and no separate cleanup scheduler or retention setting. No global prune,
+image/release pruning or unrelated cleanup runs.
+
+Each new set records snapshot readiness, cutover intent and its final outcome atomically in
+optional `recovery.json` metadata. The previous image must accept a fresh consistent snapshot
+before it can replace an older complete set; candidate compatibility still gates cutover. A
+candidate rejected before cutover can leave a verified current-image backup eligible for normal
+rotation. Aborted attempts that never produced a ready snapshot are removed automatically.
+The environment, stock/crypto/refresh snapshots and reports are private; local Git does not
+replace these data/configuration backups.
+
+Retention runs under the existing exclusive deployment lock, with the refresh gate retained
+for snapshot/cutover/recovery. It validates all proposed deletions first, marks eligible sets
+retired and deletes only known files with recovery metadata last. Interrupted retirement is
+resumed on the next update. Unsafe paths/files, corrupt snapshots, mismatched reports and
+unexpected contents stop the update without deleting protected material. Disk/memory checks,
+snapshot verification, migration checks, health and rollback gates remain required.
+
+Legacy sets without lifecycle metadata remain recoverable. The first upgraded updater validates
+their files and snapshot reports and uses the healthy current release/image at an unambiguous
+legacy checkpoint to adopt settled older attempts. Later or ambiguous records are preserved
+for investigation rather than assumed safe. Pending cutover or failed rollback material stays
+protected regardless of age/count; use the explicit recovery procedure below to resolve it.
+If an unresolved cutover exists, recover its reported backup ID before choosing a different set.
+Successful recovery records resolution so later rotation can proceed. A cleanup error is an
+update failure, not a successful deployment; inspect the reported safe stage and actual running
+release before retrying. Dry runs never connect to the server or prune backups.
 
 For explicit recovery on the server, choose a verified backup ID printed by the
 update (the command also requires the original SSH account's sudo context):
