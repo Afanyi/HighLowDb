@@ -100,7 +100,7 @@ class TestDeployment(unittest.TestCase):
         root = self.tmp / "allstocksDatabase"
         root.symlink_to(target)
         with patch.object(manage.os, "geteuid", return_value=0), \
-                patch.object(manage.socket, "gethostname", return_value="tradingsupport-vnic"), \
+                patch.object(manage.socket, "gethostname", return_value="tradingsupport"), \
                 patch.object(manage, "docker", side_effect=AssertionError("Unexpected Docker call")), self.assertRaises(ValueError):
             manage.preflight(root, setup=True)
 
@@ -118,7 +118,7 @@ class TestDeployment(unittest.TestCase):
                 return json.dumps([caddy if args[1] == "trading-assistant-caddy-1" else foreign])
             return ""
         with patch.object(manage.os, "geteuid", return_value=0), \
-                patch.object(manage.socket, "gethostname", return_value="tradingsupport-vnic"), \
+                patch.object(manage.socket, "gethostname", return_value="tradingsupport"), \
                 patch.object(manage, "docker", side_effect=docker), patch.object(manage, "run", return_value="enabled"), \
                 self.assertRaisesRegex(ValueError, "alias"):
             manage.preflight(self.tmp / "new", setup=True)
@@ -327,10 +327,10 @@ class TestDeployment(unittest.TestCase):
                                "APP_SECRET_KEY=private-review-fixture-01234567890123456789\n"
                                "T212_API_KEY=dummy-stock\nCOINGECKO_API_KEY=dummy-crypto\n")
         environment.chmod(0o600)
-        identities = [("tradingsupport-vnic", "ubuntu", "/home/ubuntu"),
+        identities = [("tradingsupport", "ubuntu", "/home/ubuntu"),
                       ("wrong-server", "ubuntu", "/home/ubuntu"),
-                      ("tradingsupport-vnic", "other", "/home/ubuntu"),
-                      ("tradingsupport-vnic", "ubuntu", "/other/home")]
+                      ("tradingsupport", "other", "/home/ubuntu"),
+                      ("tradingsupport", "ubuntu", "/other/home")]
         for mode in ("setup", "update"):
             for hostname, username, home in identities:
                 with self.subTest(mode=mode, hostname=hostname, username=username, home=home):

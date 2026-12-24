@@ -26,7 +26,7 @@ import data as backup_data
 PROJECT = "allstocks-database"
 VOLUME = "allstocks-database_data"
 NETWORK = "trading-assistant_default"
-SERVER_HOSTNAME = "tradingsupport-vnic"
+SERVER_HOSTNAME = "tradingsupport"
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 LOCK_FD = None
 APP_KEYS = {"APP_PUBLIC_ORIGIN", "APP_SECRET_KEY", "T212_API_KEY", "T212_API_SECRET", "T212_ENVIRONMENT",

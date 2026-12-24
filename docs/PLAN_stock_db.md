@@ -2187,10 +2187,138 @@ gates; unsafe state remains a failure requiring investigation.
   live app can no longer be fixed by a forward update; use explicit recovery first. A cleanup
   error after a healthy cutover reports failure although the new release is live (documented).
 
-### Phase 10: Release and verify retention on the production deployment paths
+### Phase 9a: Retarget deployment code to the new server
+
+**Status:** Done — Passed Review
+**Depends on:** Phase 9
+
+#### Goal
+
+All deployment paths (local `deploy/setup.sh`/`update.sh` and GitHub Actions) target only the new
+server `138.3.242.231` (hostname `tradingsupport`, user `ubuntu`, home `/home/ubuntu`). The old
+server `92.5.106.5` / `tradingsupport-vnic` is superseded and no longer accepted.
+
+#### Scope
+
+`deploy/manage.py` (`SERVER_HOSTNAME`), `tests/check_deploy.py` fixtures, `deploy/ROLLOUT.md`
+host text. Owner records new values for the GitHub `DEPLOY_HOST`/`DEPLOY_KNOWN_HOSTS` variables.
+
+#### Do Not Change
+
+Strict host-key checking, the hostname/user/home identity check itself, sudo/root preflight,
+Caddy/network/capacity gates, backup/rollback logic, schema, provider settings.
+
+#### Reuse First
+
+Existing `SERVER_HOSTNAME` constant and its two checks (privileged preflight and SSH bootstrap);
+existing `deploy/server.env` (`AS_HOST=live`, already resolving to the new server). Changing the
+constant is simpler than a new config value; server moves are rare.
+
+#### Steps
+
+1. Inspect every hostname/IP reference (`grep -rn "vnic\|92.5.106.5"` outside `docs/done/`).
+2. Set `SERVER_HOSTNAME = "tradingsupport"`; update test fixtures (keep the mismatch cases) and
+   `deploy/ROLLOUT.md`.
+3. Verify the new host key in `~/.ssh/known_hosts` came from the owner's own server setup; give the
+   owner the `DEPLOY_HOST`/`DEPLOY_KNOWN_HOSTS` values to set (agent does not change GitHub settings).
+4. Run deploy tests and a local `--dry-run` where supported.
+
+#### Acceptance Criteria
+
+- No live code/test/doc reference to `tradingsupport-vnic` or `92.5.106.5` outside `docs/done/` and
+  historical plan evidence.
+- The SSH bootstrap accepts `tradingsupport`/`ubuntu`/`/home/ubuntu` and still rejects a wrong
+  hostname, user or home (tests).
+- `python -m unittest tests.check_deploy` (or the existing deploy test command) passes.
+
+#### Verification
+
+Deploy test suite; `git diff --check`; read-only `ssh live hostname` returns `tradingsupport`.
+
+#### Security Check
+
+Identity check and strict host-key verification remain enforced; no keys or env values logged.
+
+#### Execution Evidence (2026-12-24)
+
+- Changed `deploy/manage.py` (`SERVER_HOSTNAME = "tradingsupport"`), `tests/check_deploy.py`
+  fixtures (mismatch cases kept), `deploy/ROLLOUT.md`, and `docs/deployment.md` (new-server
+  section; old server kept only as a superseded record). `grep` finds no `vnic`/`92.5.106.5` in
+  `deploy/`, `tests/`, README or workflows.
+- `python3 -m unittest tests.check_deploy tests.check_ci`: 56 tests OK. `git diff --check` OK.
+- Read-only `ssh live`: hostname `tradingsupport`, user `ubuntu`, home `/home/ubuntu`; host key
+  for `138.3.242.231` is in `~/.ssh/known_hosts` (owner-added; agent did not add it).
+- `bash deploy/update.sh --dry-run` stops with `docker failed (exit 125)` during the local image
+  tests, with and without this change (pre-existing local issue, not verified further).
+- Owner action: set GitHub variables `DEPLOY_HOST=138.3.242.231` and `DEPLOY_KNOWN_HOSTS` to the
+  verified `138.3.242.231` host-key line; until then CI deploys target the old host.
+- Found for Phase 9b: DNS `stocks.skyboyz1.duckdns.org` still resolves to `92.5.106.5`; new
+  server has 952 MiB RAM (~660 MiB available), below the preflight's 1 GiB requirement, and is
+  x86_64 (old was ARM64). The RAM gate must not be weakened silently; owner decision needed.
+
+#### Review Evidence (2026-12-24)
+
+- Diff limited to the constant, test fixtures and host docs; identity and strict host-key checks
+  unchanged; no secrets in diff. 56 deploy/CI tests OK on rerun; `git diff --check` OK.
+- Optional: add the old hostname `tradingsupport-vnic` as an explicit rejected identity in
+  `tests/check_deploy.py`; remove the stray blank line in `docs/deployment.md`.
+- Dry-run Docker failure is pre-existing and remains unresolved outside this phase.
+
+### Phase 9b: Install the app on the new server
 
 **Status:** Not Started
-**Depends on:** Phase 9
+**Depends on:** Phase 9a
+
+#### Goal
+
+The app runs on the new server behind TradingSupport's Caddy with its stock and crypto data.
+
+#### Scope
+
+One owner-authorized first install via `bash deploy/setup.sh --env <private env file>`, the
+TradingSupport Caddy route from `deploy/Caddyfile.stocks`, and the data source decision.
+
+#### Do Not Change
+
+TradingSupport app code or services beyond adding the existing route; firewall/SSH/system setup.
+
+#### Reuse First
+
+`deploy/setup.sh` preflight and install; `deploy/data.py` if a data import path exists
+(Unknown — inspect before implementation); existing sync jobs for a fresh fill.
+
+#### Steps
+
+1. Blocker check (2026-12-24 read-only inspection): new server has no Docker containers or volumes,
+   only `~/tradingSupport`. The owner must first start TradingSupport so `trading-assistant-caddy-1`
+   and its network exist; preflight refuses otherwise.
+2. Data: if the old server is reachable, copy a validated snapshot of the stock and crypto DBs with
+   the existing backup/restore tooling; otherwise install empty and run the existing approve +
+   sync steps (owner decision; record it here).
+3. Run setup with the server `.env` (current demo T212 credentials, `APP_SECRET_KEY`,
+   `APP_PUBLIC_ORIGIN`), add the Caddy route, verify health through the public origin.
+
+#### Acceptance Criteria
+
+- `setup.sh` completes; the app container is healthy; the public route serves the dashboard.
+- Stock membership count and crypto rows match the chosen data source.
+- Server `.env` and installation files are root-owned and private.
+
+#### Verification
+
+Setup output, health check, public URL check, read-only row counts.
+
+#### Security Check
+
+Credentials only in the private server `.env`; no public maintenance route; app stays UID 10001.
+
+### Phase 10: Release and verify retention on the production deployment paths
+
+**Status:** Blocked — superseded target: old server unreachable; owner switched completely to the new server (2026-12-24); waits for Phase 9b
+**Depends on:** Phase 9b
+
+> Superseded (2026-12-24, owner): "existing installation" now means the new-server install from
+> Phase 9b; the old server `92.5.106.5` is no longer a deployment target.
 
 #### Goal
 
@@ -2264,6 +2392,18 @@ safe test image; never launch another real deployment implicitly. `git diff --ch
 Preserve strict SSH trust/authentication, private backup/environment permissions, protected recovery
 sets and all deployment gates. Scope inspection to this app and compare existing service identities;
 no credentials in logs, public maintenance route or destructive testing on the shared server.
+
+#### Execution Evidence (2026-12-12)
+
+- Phase 9 is Done — Passed Review. Owner authorized one rollout via local `bash deploy/update.sh`
+  from this working tree; `release.prepare` packages the allowlisted working-tree files, so the
+  reviewed uncommitted Phase 9 changes ship without a commit. GitHub Actions is covered by tests
+  and dry run only.
+- Read-only preflight (step 2) could not run: strict SSH with the configured key timed out
+  connecting to the server's port 22, twice. No data reached the server, no inventory was
+  read, nothing was deployed and no production state changed.
+- To unblock: restore SSH reachability (server running, network/firewall/security list allows
+  this client), then rerun the preflight before `update.sh`.
 
 #### Planning Evidence for Phases 9–10 (2026-12-09)
 

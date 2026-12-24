@@ -7,7 +7,16 @@ The local setup/update tooling and guarded GitHub Actions deployment are documen
 The actual rollout remains Phase 4 in
 [PLAN_deployment.md](done/PLAN_deployment.md).
 
-## Inspected server, 2026-11-21
+## Current server, inspected 2026-12-24
+
+- SSH alias `live`: target `ubuntu@138.3.242.231`, hostname `tradingsupport`, key
+  `~/.ssh/live-server.key`, strict host verification. This replaces the old server below.
+- Ubuntu x86_64, Docker 29.10.2 (enabled), Compose 5.8.1, 45 GiB disk (39 GiB free),
+  952 MiB RAM (about 660 MiB available). No containers or volumes yet.
+- DNS for `stocks.skyboyz1.duckdns.org` still points to the old server and must be updated.
+
+## Superseded old server, inspected 2026-11-21
+
 
 - Existing SSH alias: `live`; target `ubuntu@92.5.106.5`, hostname
   `tradingsupport-vnic`. The existing key stays at `~/.ssh/live-server.key`.

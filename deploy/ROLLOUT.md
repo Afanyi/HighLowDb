@@ -64,7 +64,7 @@ rescheduling procedure; ordinary updates preserve the existing schedule.
 bash deploy/setup.sh --env /absolute/path/to/private-app.env
 ```
 
-The target is fixed at `/home/ubuntu/allstocksDatabase` on `tradingsupport-vnic`.
+The target is fixed at `/home/ubuntu/allstocksDatabase` on `tradingsupport` (`138.3.242.231`).
 Before staging or uploading credentials, the first SSH command verifies that
 hostname, the `ubuntu` account and its `/home/ubuntu` home directory. A mismatch
 stops the operation before any upload or privileged deployment. Strict SSH
